@@ -20,14 +20,14 @@ impl Sm9 {
     /// Deprecated 0.4 helper; writes a master private key PEM file.
     pub fn generate_master_private_key_to_pem(ke: &Fn, path: impl AsRef<Path>) {
         let key = MasterPrivateKey::from_bytes(&ke.to_slice()).expect("invalid master private key");
-        key.write_pem_file(path)
+        key.save_pem_file(path)
             .expect("write master private key error");
     }
 
     /// Deprecated 0.4 helper; writes a random master private key PEM file.
     pub fn generate_random_master_private_key_to_pem(path: impl AsRef<Path>) {
         MasterPrivateKey::generate()
-            .write_pem_file(path)
+            .save_pem_file(path)
             .expect("write master private key error");
     }
 
@@ -36,11 +36,11 @@ impl Sm9 {
         master_private_key_file: impl AsRef<Path>,
         master_public_key_file: impl AsRef<Path>,
     ) {
-        let key = MasterPrivateKey::read_pem_file(master_private_key_file)
+        let key = MasterPrivateKey::load_pem_file(master_private_key_file)
             .expect("read master_private_key_file error");
         key.master_public_key()
             .expect("derive master public key error")
-            .write_pem_file(master_public_key_file)
+            .save_pem_file(master_public_key_file)
             .expect("write master_public_key_file error");
     }
 
@@ -50,11 +50,11 @@ impl Sm9 {
         user_id: &[u8],
         user_private_key_file: impl AsRef<Path>,
     ) {
-        let key = MasterPrivateKey::read_pem_file(master_private_key_file)
+        let key = MasterPrivateKey::load_pem_file(master_private_key_file)
             .expect("read master_private_key_file error");
         key.user_private_key(user_id)
             .expect("derive user private key error")
-            .write_pem_file(user_private_key_file)
+            .save_pem_file(user_private_key_file)
             .expect("write user_private_key_file error");
     }
 
@@ -63,11 +63,11 @@ impl Sm9 {
         master_signature_private_key_file: impl AsRef<Path>,
         master_signature_public_key_file: impl AsRef<Path>,
     ) {
-        let key = MasterPrivateKey::read_pem_file(master_signature_private_key_file)
+        let key = MasterPrivateKey::load_pem_file(master_signature_private_key_file)
             .expect("read master_private_key_file error");
         key.master_signature_public_key()
             .expect("derive master signature public key error")
-            .write_pem_file(master_signature_public_key_file)
+            .save_pem_file(master_signature_public_key_file)
             .expect("write master_signature_public_key_file error");
     }
 
@@ -77,17 +77,17 @@ impl Sm9 {
         user_id: &[u8],
         user_signature_private_key_file: impl AsRef<Path>,
     ) {
-        let key = MasterPrivateKey::read_pem_file(master_signature_private_key_file)
+        let key = MasterPrivateKey::load_pem_file(master_signature_private_key_file)
             .expect("read master_signature_private_key_file error");
         key.user_signature_private_key(user_id)
             .expect("derive user signature private key error")
-            .write_pem_file(user_signature_private_key_file)
+            .save_pem_file(user_signature_private_key_file)
             .expect("write user_signature_private_key_file error");
     }
 
     /// Deprecated 0.4 helper; encrypts from a master public key PEM file.
     pub fn encrypt(master_public_key_file: impl AsRef<Path>, usr_id: &[u8], txt: &[u8]) -> Vec<u8> {
-        MasterPublicKey::read_pem_file(master_public_key_file)
+        MasterPublicKey::load_pem_file(master_public_key_file)
             .expect("read master_public_key_file error")
             .encrypt(usr_id, txt)
             .expect("encrypt error")
@@ -95,7 +95,7 @@ impl Sm9 {
 
     /// Deprecated 0.4 helper; encrypts from master public key PEM content.
     pub fn encrypt2(master_public_key_pem: &str, usr_id: &[u8], txt: &[u8]) -> Vec<u8> {
-        MasterPublicKey::from_pem(master_public_key_pem)
+        MasterPublicKey::parse_pem(master_public_key_pem)
             .expect("from_pem master_public_key_pem error")
             .encrypt(usr_id, txt)
             .expect("encrypt error")
@@ -107,7 +107,7 @@ impl Sm9 {
         usr_id: &[u8],
         m: Vec<u8>,
     ) -> Option<Vec<u8>> {
-        UserPrivateKey::read_pem_file(user_privte_key_file)
+        UserPrivateKey::load_pem_file(user_privte_key_file)
             .expect("read user_privte_key_file error")
             .decrypt(usr_id, &m)
             .ok()
@@ -115,7 +115,7 @@ impl Sm9 {
 
     /// Deprecated 0.4 helper; decrypts with user private key PEM content.
     pub fn decrypt2(user_privte_key_pem: &str, usr_id: &[u8], m: Vec<u8>) -> Option<Vec<u8>> {
-        UserPrivateKey::from_pem(user_privte_key_pem)
+        UserPrivateKey::parse_pem(user_privte_key_pem)
             .expect("from_pem user_privte_key_pem error")
             .decrypt(usr_id, &m)
             .ok()
@@ -127,10 +127,10 @@ impl Sm9 {
         user_signature_privte_key_file: impl AsRef<Path>,
         m: &[u8],
     ) -> Signature {
-        let mspk = MasterSignaturePublicKey::read_pem_file(master_signature_public_key_file)
-            .expect("MasterSignaturePublicKey read_pem_file error!");
-        let uspk = UserSignaturePrivateKey::read_pem_file(user_signature_privte_key_file)
-            .expect("UserSignaturePrivateKey read_pem_file error!");
+        let mspk = MasterSignaturePublicKey::load_pem_file(master_signature_public_key_file)
+            .expect("MasterSignaturePublicKey load_pem_file error!");
+        let uspk = UserSignaturePrivateKey::load_pem_file(user_signature_privte_key_file)
+            .expect("UserSignaturePrivateKey load_pem_file error!");
         uspk.sign(&mspk, m).expect("sign error")
     }
 
@@ -140,9 +140,9 @@ impl Sm9 {
         user_signature_privte_key_pem: &str,
         m: &[u8],
     ) -> Signature {
-        let mspk = MasterSignaturePublicKey::from_pem(master_signature_public_key_pem)
+        let mspk = MasterSignaturePublicKey::parse_pem(master_signature_public_key_pem)
             .expect("MasterSignaturePublicKey from_pem error!");
-        let uspk = UserSignaturePrivateKey::from_pem(user_signature_privte_key_pem)
+        let uspk = UserSignaturePrivateKey::parse_pem(user_signature_privte_key_pem)
             .expect("UserSignaturePrivateKey from_pem error!");
         uspk.sign(&mspk, m).expect("sign error")
     }
@@ -154,8 +154,8 @@ impl Sm9 {
         m: &[u8],
         sig: &Signature,
     ) -> bool {
-        let mspk = MasterSignaturePublicKey::read_pem_file(master_signature_public_key_file)
-            .expect("MasterSignaturePublicKey read_pem_file error!");
+        let mspk = MasterSignaturePublicKey::load_pem_file(master_signature_public_key_file)
+            .expect("MasterSignaturePublicKey load_pem_file error!");
         mspk.verify(user_id, m, sig)
     }
 
@@ -166,7 +166,7 @@ impl Sm9 {
         m: &[u8],
         sig: &Signature,
     ) -> bool {
-        let mspk = MasterSignaturePublicKey::from_pem(master_signature_public_key_pem)
+        let mspk = MasterSignaturePublicKey::parse_pem(master_signature_public_key_pem)
             .expect("MasterSignaturePublicKey from_pem error!");
         mspk.verify(user_id, m, sig)
     }

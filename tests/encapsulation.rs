@@ -2,8 +2,8 @@ use sm9::*;
 
 #[test]
 fn test_key_encapsulation() {
-    let mpk = MasterPublicKey::read_pem_file("master_public_key.pem").unwrap();
-    let upk = UserPrivateKey::read_pem_file("bob_private_key.pem").unwrap();
+    let mpk = MasterPublicKey::load_pem_file("master_public_key.pem").unwrap();
+    let upk = UserPrivateKey::load_pem_file("bob_private_key.pem").unwrap();
 
     for klen in [16, 32, 64] {
         let (ek, ss1) = mpk.encapsulate(b"Bob", klen).unwrap();
@@ -15,8 +15,8 @@ fn test_key_encapsulation() {
 
 #[test]
 fn decapsulate_rejects_wrong_identity() {
-    let mpk = MasterPublicKey::read_pem_file("master_public_key.pem").unwrap();
-    let upk = UserPrivateKey::read_pem_file("bob_private_key.pem").unwrap();
+    let mpk = MasterPublicKey::load_pem_file("master_public_key.pem").unwrap();
+    let upk = UserPrivateKey::load_pem_file("bob_private_key.pem").unwrap();
 
     let (ek, ss1) = mpk.encapsulate(b"Bob", 32).unwrap();
     let ss2 = upk.decapsulate(b"Alice", &ek, 32).unwrap();
@@ -25,8 +25,8 @@ fn decapsulate_rejects_wrong_identity() {
 
 #[test]
 fn reject_invalid_encapsulation_inputs() {
-    let mpk = MasterPublicKey::read_pem_file("master_public_key.pem").unwrap();
-    let upk = UserPrivateKey::read_pem_file("bob_private_key.pem").unwrap();
+    let mpk = MasterPublicKey::load_pem_file("master_public_key.pem").unwrap();
+    let upk = UserPrivateKey::load_pem_file("bob_private_key.pem").unwrap();
 
     assert!(matches!(
         mpk.encapsulate(b"Bob", 0),

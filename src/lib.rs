@@ -342,8 +342,8 @@ mod tests {
     // test data follow "SM9 identity-based cryptographic algorithms"
     // Part 5: Parameter definition
     // Annex C: example of key encapsulation mechanism
-    fn test_bob_private_key_from_pem() {
-        let a = UserPrivateKey::read_pem_file("bob_private_key.pem").unwrap();
+    fn test_bob_private_key_parse_pem() {
+        let a = UserPrivateKey::load_pem_file("bob_private_key.pem").unwrap();
         let de = a.to_g2().expect("UserPrivateKey error");
         let b = hex!(
             "94736ACD 2C8C8796 CC4785E9 38301A13 9A059D35 37B64141 40B2D31E ECF41683"
@@ -358,8 +358,8 @@ mod tests {
     // test data follow "SM9 identity-based cryptographic algorithms"
     // Part 5: Parameter definition
     // Annex C: example of key encapsulation mechanism
-    fn test_master_public_key_from_pem() {
-        let a = MasterPublicKey::read_pem_file("master_public_key.pem").unwrap();
+    fn test_master_public_key_parse_pem() {
+        let a = MasterPublicKey::load_pem_file("master_public_key.pem").unwrap();
         let pube = a.to_g1().expect("MasterPublicKey error");
         let b = hex!(
             "787ED7B8 A51F3AB8 4E0A6600 3F32DA5C 720B17EC A7137D39 ABC66E3C 80A892FF"
@@ -372,9 +372,9 @@ mod tests {
     // test data follow "SM9 identity-based cryptographic algorithms"
     // Part 5: Parameter definition
     // Annex C: example of key encapsulation mechanism
-    fn test_master_private_key_from_pem() {
-        let a = MasterPrivateKey::read_pem_file("master_private_key.pem")
-            .expect("MasterPrivateKey read_pem_file error!");
+    fn test_master_private_key_parse_pem() {
+        let a = MasterPrivateKey::load_pem_file("master_private_key.pem")
+            .expect("MasterPrivateKey load_pem_file error!");
         assert_eq!(
             &a.to_bytes()[..],
             &hex!("0001EDEE 3778F441 F8DEA3D9 FA0ACC4E 07EE36C9 3F9A0861 8AF4AD85 CEDE1C22")[..]
@@ -386,8 +386,8 @@ mod tests {
     // Part 5: Parameter definition
     // Annex A: Example of digital signature algorithm
     fn test_master_signature_private_key() {
-        let a = MasterPrivateKey::read_pem_file("master_signature_private_key.pem")
-            .expect("MasterPrivateKey read_pem_file error!");
+        let a = MasterPrivateKey::load_pem_file("master_signature_private_key.pem")
+            .expect("MasterPrivateKey load_pem_file error!");
         assert_eq!(
             &a.to_bytes()[..],
             &hex!("000130E7 8459D785 45CB54C5 87E02CF4 80CE0B66 340F319F 348A1D5B 1F2DC5F4")[..]
@@ -399,8 +399,8 @@ mod tests {
     // Part 5: Parameter definition
     // Annex A: Example of digital signature algorithm
     fn test_master_signature_public_key() {
-        let a = MasterSignaturePublicKey::read_pem_file("master_signature_public_key.pem")
-            .expect("MasterSignaturePublicKey read_pem_file error!");
+        let a = MasterSignaturePublicKey::load_pem_file("master_signature_public_key.pem")
+            .expect("MasterSignaturePublicKey load_pem_file error!");
         let pub_s = a.to_g2().expect("MasterSignaturePublicKey error");
         let b = hex!(
             "9F64080B 3084F733 E48AFF4B 41B56501 1CE0711C 5E392CFB 0AB1B679 1B94C408"
@@ -416,8 +416,8 @@ mod tests {
     // Part 5: Parameter definition
     // Annex A: Example of digital signature algorithm
     fn test_alice_signature_private_key() {
-        let a = UserSignaturePrivateKey::read_pem_file("alice_signature_private_key.pem")
-            .expect("UserSignaturePrivateKey read_pem_file error!");
+        let a = UserSignaturePrivateKey::load_pem_file("alice_signature_private_key.pem")
+            .expect("UserSignaturePrivateKey load_pem_file error!");
         let pub_s = a.to_g1().expect("UserSignaturePrivateKey error");
         let b = hex!(
             "A5702F05 CF131530 5E2D6EB6 4B0DEB92 3DB1A0BC F0CAFF90 523AC875 4AA69820"
@@ -428,9 +428,9 @@ mod tests {
 
     #[test]
     fn test_encapsulate_key() {
-        let mpk = MasterPublicKey::read_pem_file("master_public_key.pem")
+        let mpk = MasterPublicKey::load_pem_file("master_public_key.pem")
             .expect("read master_public_key.pem error");
-        let upk = UserPrivateKey::read_pem_file("bob_private_key.pem")
+        let upk = UserPrivateKey::load_pem_file("bob_private_key.pem")
             .expect("read bob_private_key.pem error");
         let (ek, ss1) = mpk.encapsulate(b"Bob", 64).expect("encapsulate error");
         let ss2 = upk.decapsulate(b"Bob", &ek, 64).expect("decapsulate error");

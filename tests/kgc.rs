@@ -20,15 +20,15 @@ fn derive_encryption_keys() {
     assert_eq!(master.to_bytes().as_ref(), &MASTER_ENCRYPTION_KEY);
 
     let mpk = master.master_public_key().unwrap();
-    let fixture = MasterPublicKey::read_pem_file("master_public_key.pem").unwrap();
+    let fixture = MasterPublicKey::load_pem_file("master_public_key.pem").unwrap();
     assert_eq!(mpk, fixture);
 
     let bob = master.user_private_key(b"Bob").unwrap();
-    let fixture = UserPrivateKey::read_pem_file("bob_private_key.pem").unwrap();
+    let fixture = UserPrivateKey::load_pem_file("bob_private_key.pem").unwrap();
     assert_eq!(bob, fixture);
 
     let alice = master.user_private_key(b"Alice").unwrap();
-    let fixture = UserPrivateKey::read_pem_file("alice_private_key.pem").unwrap();
+    let fixture = UserPrivateKey::load_pem_file("alice_private_key.pem").unwrap();
     assert_eq!(alice, fixture);
 }
 
@@ -39,12 +39,12 @@ fn derive_signature_keys() {
 
     let mpk = master.master_signature_public_key().unwrap();
     let fixture =
-        MasterSignaturePublicKey::read_pem_file("master_signature_public_key.pem").unwrap();
+        MasterSignaturePublicKey::load_pem_file("master_signature_public_key.pem").unwrap();
     assert_eq!(mpk, fixture);
 
     let alice = master.user_signature_private_key(b"Alice").unwrap();
     let fixture =
-        UserSignaturePrivateKey::read_pem_file("alice_signature_private_key.pem").unwrap();
+        UserSignaturePrivateKey::load_pem_file("alice_signature_private_key.pem").unwrap();
     assert_eq!(alice, fixture);
 }
 
@@ -54,15 +54,15 @@ fn derive_exchange_keys() {
     assert_eq!(master.to_bytes().as_ref(), &MASTER_EXCHANGE_KEY);
 
     let mpk = master.master_public_key().unwrap();
-    let fixture = MasterPublicKey::read_pem_file("master_exchange_public_key.pem").unwrap();
+    let fixture = MasterPublicKey::load_pem_file("master_exchange_public_key.pem").unwrap();
     assert_eq!(mpk, fixture);
 
     let alice = master.user_private_key(b"Alice").unwrap();
-    let fixture = UserPrivateKey::read_pem_file("alice_exchange_private_key.pem").unwrap();
+    let fixture = UserPrivateKey::load_pem_file("alice_exchange_private_key.pem").unwrap();
     assert_eq!(alice, fixture);
 
     let bob = master.user_private_key(b"Bob").unwrap();
-    let fixture = UserPrivateKey::read_pem_file("bob_exchange_private_key.pem").unwrap();
+    let fixture = UserPrivateKey::load_pem_file("bob_exchange_private_key.pem").unwrap();
     assert_eq!(bob, fixture);
 }
 
@@ -73,19 +73,19 @@ fn pem_roundtrip() {
     let user = master.user_private_key(b"Bob").unwrap();
 
     let pem = mpk.to_pem().unwrap();
-    assert_eq!(MasterPublicKey::from_pem(&pem).unwrap(), mpk);
+    assert_eq!(MasterPublicKey::parse_pem(&pem).unwrap(), mpk);
     assert_eq!(
-        UserPrivateKey::from_pem(&user.to_pem().unwrap()).unwrap(),
+        UserPrivateKey::parse_pem(&user.to_pem().unwrap()).unwrap(),
         user
     );
 
     let path = std::env::temp_dir().join(format!("sm9-test-{}.pem", std::process::id()));
-    mpk.write_pem_file(&path).unwrap();
-    assert_eq!(MasterPublicKey::read_pem_file(&path).unwrap(), mpk);
+    mpk.save_pem_file(&path).unwrap();
+    assert_eq!(MasterPublicKey::load_pem_file(&path).unwrap(), mpk);
     let _ = fs::remove_file(&path);
 
     assert!(matches!(
-        MasterPrivateKey::from_pem(&pem),
+        MasterPrivateKey::parse_pem(&pem),
         Err(Error::InvalidKey)
     ));
 }

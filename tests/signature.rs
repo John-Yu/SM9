@@ -14,7 +14,7 @@ fn test_verify_vector() {
         "04 73BF9692 3CE58B6A D0E13E96 43A406D8 EB98417C 50EF1B29 CEF9ADB4 8B6D598C 856712F1 C2E0968A B7769F42 A99586AE D139D5B8 B3E15891 827CC2AC ED9BAA05" // s
     );
     let sig = Signature::try_from(&sig_hex[..]).unwrap();
-    let mpk = MasterSignaturePublicKey::read_pem_file("master_signature_public_key.pem").unwrap();
+    let mpk = MasterSignaturePublicKey::load_pem_file("master_signature_public_key.pem").unwrap();
 
     assert!(mpk.verify(user_id, m, &sig));
     assert!(!mpk.verify(b"Bob", m, &sig));
@@ -25,8 +25,8 @@ fn test_verify_vector() {
 fn test_signature_verify() {
     let m = b"Chinese IBS standard";
     let user_id = b"Alice";
-    let mpk = MasterSignaturePublicKey::read_pem_file("master_signature_public_key.pem").unwrap();
-    let sk = UserSignaturePrivateKey::read_pem_file("alice_signature_private_key.pem").unwrap();
+    let mpk = MasterSignaturePublicKey::load_pem_file("master_signature_public_key.pem").unwrap();
+    let sk = UserSignaturePrivateKey::load_pem_file("alice_signature_private_key.pem").unwrap();
 
     let sig = sk.sign(&mpk, m).unwrap();
     assert!(mpk.verify(user_id, m, &sig));
@@ -41,8 +41,8 @@ fn test_signature_verify() {
 #[test]
 fn test_signing_and_verifying_keys() {
     let m = b"Chinese IBS standard";
-    let mpk = MasterSignaturePublicKey::read_pem_file("master_signature_public_key.pem").unwrap();
-    let sk = UserSignaturePrivateKey::read_pem_file("alice_signature_private_key.pem").unwrap();
+    let mpk = MasterSignaturePublicKey::load_pem_file("master_signature_public_key.pem").unwrap();
+    let sk = UserSignaturePrivateKey::load_pem_file("alice_signature_private_key.pem").unwrap();
 
     let signing_key = SigningKey::new(&sk, &mpk);
     let verifying_key = VerifyingKey::new(b"Alice", &mpk).unwrap();
@@ -80,8 +80,8 @@ fn reject_malformed_signatures() {
     ));
 
     // A tampered h fails verification.
-    let mpk = MasterSignaturePublicKey::read_pem_file("master_signature_public_key.pem").unwrap();
-    let sk = UserSignaturePrivateKey::read_pem_file("alice_signature_private_key.pem").unwrap();
+    let mpk = MasterSignaturePublicKey::load_pem_file("master_signature_public_key.pem").unwrap();
+    let sk = UserSignaturePrivateKey::load_pem_file("alice_signature_private_key.pem").unwrap();
     let mut bytes = sk.sign(&mpk, b"m").unwrap().to_bytes();
     bytes[0] ^= 1;
     let tampered = Signature::try_from_slice(&bytes).unwrap();

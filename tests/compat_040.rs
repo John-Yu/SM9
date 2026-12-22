@@ -121,10 +121,24 @@ fn legacy_sm9_key_generation_api() {
 
 #[test]
 fn legacy_encode_key_and_pem_label() {
-    let mpk = MasterPublicKey::read_pem_file("master_public_key.pem").unwrap();
+    let mpk: MasterPublicKey = MasterPublicKey::read_pem_file("master_public_key.pem").unwrap();
     assert!(mpk.to_key_der().is_ok());
     let pem = mpk.to_pem().unwrap();
-    assert_eq!(MasterPublicKey::from_pem(&pem).unwrap(), mpk);
+    let parsed: sec1::der::Result<MasterPublicKey> = MasterPublicKey::from_pem(&pem);
+    assert_eq!(parsed.unwrap(), mpk);
+
+    let dir = temp_dir("encode");
+    let path = dir.join("master_public_key.pem");
+    mpk.write_pem_file(
+        &path,
+        "SM9 MASTER PUBLIC KEY",
+        sec1::der::pem::LineEnding::CRLF,
+    )
+    .unwrap();
+    let loaded: sec1::der::Result<MasterPublicKey> = MasterPublicKey::read_pem_file(&path);
+    assert_eq!(loaded.unwrap(), mpk);
+    let _ = fs::remove_dir_all(&dir);
+
     fn assert_pem_label<T: sec1::der::pem::PemLabel>() {}
     assert_pem_label::<MasterPublicKey>();
 }

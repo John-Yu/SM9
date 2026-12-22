@@ -7,11 +7,11 @@ use sm9::*;
 
 #[test]
 fn test_key_exchange() {
-    let mpk = MasterPublicKey::read_pem_file("master_exchange_public_key.pem").unwrap();
+    let mpk = MasterPublicKey::load_pem_file("master_exchange_public_key.pem").unwrap();
     let alice_id = b"Alice";
-    let alice_key = UserPrivateKey::read_pem_file("alice_exchange_private_key.pem").unwrap();
+    let alice_key = UserPrivateKey::load_pem_file("alice_exchange_private_key.pem").unwrap();
     let bob_id = b"Bob";
-    let bob_key = UserPrivateKey::read_pem_file("bob_exchange_private_key.pem").unwrap();
+    let bob_key = UserPrivateKey::load_pem_file("bob_exchange_private_key.pem").unwrap();
 
     // the initiator A
     let mut initiator = KeyExchanger::initiator(alice_id, &alice_key, &mpk).unwrap();
@@ -42,9 +42,9 @@ fn test_key_exchange() {
 
 #[test]
 fn confirm_rejects_wrong_secret() {
-    let mpk = MasterPublicKey::read_pem_file("master_exchange_public_key.pem").unwrap();
-    let alice_key = UserPrivateKey::read_pem_file("alice_exchange_private_key.pem").unwrap();
-    let bob_key = UserPrivateKey::read_pem_file("bob_exchange_private_key.pem").unwrap();
+    let mpk = MasterPublicKey::load_pem_file("master_exchange_public_key.pem").unwrap();
+    let alice_key = UserPrivateKey::load_pem_file("alice_exchange_private_key.pem").unwrap();
+    let bob_key = UserPrivateKey::load_pem_file("bob_exchange_private_key.pem").unwrap();
 
     let mut initiator = KeyExchanger::initiator(b"Alice", &alice_key, &mpk).unwrap();
     let mut responder = KeyExchanger::responder(b"Bob", &bob_key, &mpk).unwrap();
@@ -63,8 +63,8 @@ fn confirm_rejects_wrong_secret() {
 
 #[test]
 fn reject_out_of_order_calls() {
-    let mpk = MasterPublicKey::read_pem_file("master_exchange_public_key.pem").unwrap();
-    let alice_key = UserPrivateKey::read_pem_file("alice_exchange_private_key.pem").unwrap();
+    let mpk = MasterPublicKey::load_pem_file("master_exchange_public_key.pem").unwrap();
+    let alice_key = UserPrivateKey::load_pem_file("alice_exchange_private_key.pem").unwrap();
     let mut initiator = KeyExchanger::initiator(b"Alice", &alice_key, &mpk).unwrap();
 
     let ra = initiator.generate_ephemeral_key(b"Bob").unwrap();

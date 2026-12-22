@@ -86,7 +86,7 @@ pub trait EncodeKey: Sized {
     }
 
     /// Decode a key from a PEM string.
-    fn from_pem(pem: &str) -> Result<Self, Error> {
+    fn parse_pem(pem: &str) -> Result<Self, Error> {
         let (label, doc) = Document::from_pem(pem)?;
         if label != Self::PEM_LABEL {
             return Err(Error::InvalidKey);
@@ -95,16 +95,16 @@ pub trait EncodeKey: Sized {
         Self::from_key_bytes(key.key)
     }
 
-    /// Write the key to a PEM file.
-    fn write_pem_file(&self, path: impl AsRef<Path>) -> Result<(), Error> {
+    /// Save the key to a PEM file.
+    fn save_pem_file(&self, path: impl AsRef<Path>) -> Result<(), Error> {
         let der = self.to_der()?;
         let doc = Document::try_from(der.as_slice())?;
         doc.write_pem_file(path, Self::PEM_LABEL, LineEnding::LF)?;
         Ok(())
     }
 
-    /// Read a key from a PEM file.
-    fn read_pem_file(path: impl AsRef<Path>) -> Result<Self, Error> {
+    /// Load a key from a PEM file.
+    fn load_pem_file(path: impl AsRef<Path>) -> Result<Self, Error> {
         let (label, doc) = Document::read_pem_file(path)?;
         if label != Self::PEM_LABEL {
             return Err(Error::InvalidKey);
@@ -112,6 +112,45 @@ pub trait EncodeKey: Sized {
         let key: KeyDocument<'_> = doc.decode_msg()?;
         Self::from_key_bytes(key.key)
     }
+
+    /// Deprecated 0.4 method; use [`save_pem_file`](Self::save_pem_file).
+    #[deprecated(note = "use EncodeKey::save_pem_file")]
+    #[allow(deprecated)]
+    fn write_pem_file(
+        &self,
+        path: impl AsRef<Path>,
+        label: &'static str,
+        line_ending: LineEnding,
+    ) -> der::Result<()> {
+        let doc = self.to_key_der()?;
+        doc.write_pem_file(path, label, line_ending)
+    }
+
+    /// Deprecated 0.4 method; use [`parse_pem`](Self::parse_pem).
+    #[deprecated(note = "use EncodeKey::parse_pem")]
+    fn from_pem(pem: &str) -> der::Result<Self> {
+        let (label, doc) = Document::from_pem(pem)?;
+        if label != Self::PEM_LABEL {
+            return Err(legacy_encoding_error());
+        }
+        let key: KeyDocument<'_> = doc.decode_msg()?;
+        Self::from_key_bytes(key.key).map_err(|_| legacy_encoding_error())
+    }
+
+    /// Deprecated 0.4 method; use [`load_pem_file`](Self::load_pem_file).
+    #[deprecated(note = "use EncodeKey::load_pem_file")]
+    fn read_pem_file(path: impl AsRef<Path>) -> der::Result<Self> {
+        let (label, doc) = Document::read_pem_file(path)?;
+        if label != Self::PEM_LABEL {
+            return Err(legacy_encoding_error());
+        }
+        let key: KeyDocument<'_> = doc.decode_msg()?;
+        Self::from_key_bytes(key.key).map_err(|_| legacy_encoding_error())
+    }
+}
+
+fn legacy_encoding_error() -> der::Error {
+    der::Error::new(der::ErrorKind::Failed, Length::ZERO)
 }
 
 macro_rules! impl_encode_key {
