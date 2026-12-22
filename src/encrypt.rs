@@ -13,9 +13,9 @@ type HmacSm3 = Hmac<Sm3>;
 /// The encapsulated key `C` produced by SM9 key encapsulation:
 /// a 64-byte uncompressed G1 point (x || y).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EncappedKey([u8; 64]);
+pub struct EncapsulatedKey([u8; 64]);
 
-impl EncappedKey {
+impl EncapsulatedKey {
     /// Parse an encapsulated key from its 64-byte uncompressed G1 encoding.
     pub fn from_slice(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() != 64 {
@@ -37,13 +37,13 @@ impl EncappedKey {
     }
 }
 
-impl AsRef<[u8]> for EncappedKey {
+impl AsRef<[u8]> for EncapsulatedKey {
     fn as_ref(&self) -> &[u8] {
         &self.0
     }
 }
 
-impl TryFrom<&[u8]> for EncappedKey {
+impl TryFrom<&[u8]> for EncapsulatedKey {
     type Error = Error;
 
     fn try_from(bytes: &[u8]) -> Result<Self, Error> {
@@ -100,7 +100,7 @@ impl MasterPublicKey {
         &self,
         user_id: &[u8],
         klen: usize,
-    ) -> Result<(EncappedKey, SharedSecret), Error> {
+    ) -> Result<(EncapsulatedKey, SharedSecret), Error> {
         self.encapsulate_with_rng(&mut rng(), user_id, klen)
     }
 
@@ -111,9 +111,9 @@ impl MasterPublicKey {
         rng: &mut R,
         user_id: &[u8],
         klen: usize,
-    ) -> Result<(EncappedKey, SharedSecret), Error> {
+    ) -> Result<(EncapsulatedKey, SharedSecret), Error> {
         let (key, c) = self.encapsulate_raw(rng, user_id, klen)?;
-        Ok((EncappedKey::from_point(c), SharedSecret::new(key)))
+        Ok((EncapsulatedKey::from_point(c), SharedSecret::new(key)))
     }
 
     // SM9 identity-based cryptographic algorithms
@@ -195,7 +195,7 @@ impl UserPrivateKey {
     pub fn decapsulate(
         &self,
         user_id: &[u8],
-        encapsulated_key: &EncappedKey,
+        encapsulated_key: &EncapsulatedKey,
         klen: usize,
     ) -> Result<SharedSecret, Error> {
         let c = parse_g1(encapsulated_key.as_bytes()).map_err(|_| Error::InvalidKey)?;

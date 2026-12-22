@@ -84,7 +84,7 @@ fn reject_out_of_order_calls() {
         Err(Error::InvalidUserId)
     ));
     assert!(matches!(
-        EphemeralKey::from_slice(&[0u8; 64]),
+        EphemeralKey::try_from_slice(&[0u8; 64]),
         Err(Error::InvalidKey)
     ));
 }

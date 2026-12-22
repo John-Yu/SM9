@@ -1,9 +1,11 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod compat;
+mod encapsulating;
 mod encrypt;
 mod error;
-mod exchanging;
+pub mod exchanging;
 mod key;
 mod signing;
 mod verifying;
@@ -12,8 +14,14 @@ use core::fmt;
 use sm3::{Digest, Sm3};
 use zeroize::Zeroizing;
 
-pub use crate::encrypt::EncappedKey;
+#[allow(deprecated)]
+pub use crate::compat::Sm9;
+#[allow(deprecated)]
+pub use crate::encapsulating::{Decapsulator, EncappedKey, Encapsulator, Sm9EncappedKey};
+pub use crate::encrypt::EncapsulatedKey;
 pub use crate::error::Error;
+#[allow(deprecated)]
+pub use crate::exchanging::{ComfirmableSecret, EphemeralSecret};
 pub use crate::exchanging::{ConfirmableSecret, EphemeralKey, KeyExchanger};
 pub use crate::key::{
     EncodeKey, MasterPrivateKey, MasterPublicKey, MasterSignaturePublicKey, UserPrivateKey,
@@ -55,6 +63,12 @@ impl SharedSecret {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// Deprecated alias for [`as_bytes`](Self::as_bytes).
+    #[deprecated(note = "use as_bytes")]
+    pub fn as_slice(&self) -> &[u8] {
+        self.as_bytes()
+    }
 }
 
 impl AsRef<[u8]> for SharedSecret {
@@ -76,12 +90,18 @@ pub struct Signature(
     [u8; Signature::BYTE_SIZE],
 );
 
+impl Default for Signature {
+    fn default() -> Self {
+        Self([0u8; Self::BYTE_SIZE])
+    }
+}
+
 impl Signature {
     /// Size of an encoded SM9 signature in bytes.
     pub const BYTE_SIZE: usize = 32 + 65;
 
     /// Create a signature from a 32-byte `h` and a 65-byte uncompressed G1 point `S`.
-    pub fn new(h: &[u8], s: &[u8]) -> Result<Self, Error> {
+    pub fn try_new(h: &[u8], s: &[u8]) -> Result<Self, Error> {
         if h.len() != 32 || s.len() != 65 {
             return Err(Error::InvalidSignature);
         }
@@ -94,6 +114,12 @@ impl Signature {
         Ok(Self(sig))
     }
 
+    /// Create a signature from a 32-byte `h` and a 65-byte uncompressed G1 point `S`.
+    #[deprecated(note = "use Signature::try_new")]
+    pub fn new(h: &[u8], s: &[u8]) -> Option<Self> {
+        Self::try_new(h, s).ok()
+    }
+
     /// The 32-byte `h` component.
     pub fn h(&self) -> &[u8] {
         &self.0[..32]
@@ -104,17 +130,41 @@ impl Signature {
         &self.0[32..]
     }
 
+    /// Deprecated alias for [`h`](Self::h).
+    #[deprecated(note = "use Signature::h")]
+    pub fn h_as_ref(&self) -> &[u8] {
+        self.h()
+    }
+
+    /// Deprecated alias for [`s`](Self::s).
+    #[deprecated(note = "use Signature::s")]
+    pub fn s_as_ref(&self) -> &[u8] {
+        self.s()
+    }
+
     /// Parse an SM9 signature from a fixed-size byte array.
-    pub fn from_bytes(bytes: &SignatureBytes) -> Result<Self, Error> {
-        Self::from_slice(bytes)
+    pub fn try_from_bytes(bytes: &SignatureBytes) -> Result<Self, Error> {
+        Self::try_from_slice(bytes)
+    }
+
+    /// Deprecated alias for [`try_from_bytes`](Self::try_from_bytes).
+    #[deprecated(note = "use Signature::try_from_bytes")]
+    pub fn from_bytes(bytes: &SignatureBytes) -> Option<Self> {
+        Self::try_from_bytes(bytes).ok()
     }
 
     /// Parse an SM9 signature from a byte slice.
-    pub fn from_slice(bytes: &[u8]) -> Result<Self, Error> {
+    pub fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() != Self::BYTE_SIZE {
             return Err(Error::InvalidSignature);
         }
-        Self::new(&bytes[..32], &bytes[32..])
+        Self::try_new(&bytes[..32], &bytes[32..])
+    }
+
+    /// Parse an SM9 signature from a byte slice.
+    #[deprecated(note = "use Signature::try_from_slice")]
+    pub fn from_slice(bytes: &[u8]) -> signature::Result<Self> {
+        Self::try_from_slice(bytes).map_err(|_| signature::Error::new())
     }
 
     /// Serialize the signature as bytes.
@@ -147,26 +197,26 @@ impl From<&Signature> for SignatureBytes {
 }
 
 impl TryFrom<SignatureBytes> for Signature {
-    type Error = Error;
+    type Error = signature::Error;
 
-    fn try_from(signature: SignatureBytes) -> Result<Self, Error> {
-        Self::from_bytes(&signature)
+    fn try_from(signature: SignatureBytes) -> signature::Result<Self> {
+        Self::try_from_bytes(&signature).map_err(|_| signature::Error::new())
     }
 }
 
 impl TryFrom<&SignatureBytes> for Signature {
-    type Error = Error;
+    type Error = signature::Error;
 
-    fn try_from(signature: &SignatureBytes) -> Result<Self, Error> {
-        Self::from_bytes(signature)
+    fn try_from(signature: &SignatureBytes) -> signature::Result<Self> {
+        Self::try_from_bytes(signature).map_err(|_| signature::Error::new())
     }
 }
 
 impl TryFrom<&[u8]> for Signature {
-    type Error = Error;
+    type Error = signature::Error;
 
-    fn try_from(bytes: &[u8]) -> Result<Self, Error> {
-        Self::from_slice(bytes)
+    fn try_from(bytes: &[u8]) -> signature::Result<Self> {
+        Self::try_from_slice(bytes).map_err(|_| signature::Error::new())
     }
 }
 

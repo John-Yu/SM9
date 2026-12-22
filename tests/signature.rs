@@ -32,7 +32,7 @@ fn test_signature_verify() {
     assert!(mpk.verify(user_id, m, &sig));
 
     // Serialize and parse back.
-    let sig2 = Signature::from_slice(&sig.to_bytes()).unwrap();
+    let sig2 = Signature::try_from_slice(&sig.to_bytes()).unwrap();
     assert_eq!(sig, sig2);
     assert_eq!(sig.h().len(), 32);
     assert_eq!(sig.s().len(), 65);
@@ -63,11 +63,11 @@ fn test_signing_and_verifying_keys() {
 #[test]
 fn reject_malformed_signatures() {
     assert!(matches!(
-        Signature::from_slice(&[0u8; 96]),
+        Signature::try_from_slice(&[0u8; 96]),
         Err(Error::InvalidSignature)
     ));
     assert!(matches!(
-        Signature::new(&[0u8; 32], &[0u8; 65]),
+        Signature::try_new(&[0u8; 32], &[0u8; 65]),
         Err(Error::InvalidSignature)
     ));
 
@@ -75,7 +75,7 @@ fn reject_malformed_signatures() {
     let mut bytes = [0u8; 97];
     bytes[32] = 4;
     assert!(matches!(
-        Signature::from_slice(&bytes),
+        Signature::try_from_slice(&bytes),
         Err(Error::InvalidSignature)
     ));
 
@@ -84,6 +84,6 @@ fn reject_malformed_signatures() {
     let sk = UserSignaturePrivateKey::read_pem_file("alice_signature_private_key.pem").unwrap();
     let mut bytes = sk.sign(&mpk, b"m").unwrap().to_bytes();
     bytes[0] ^= 1;
-    let tampered = Signature::from_slice(&bytes).unwrap();
+    let tampered = Signature::try_from_slice(&bytes).unwrap();
     assert!(!mpk.verify(b"Alice", b"m", &tampered));
 }

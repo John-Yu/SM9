@@ -33,7 +33,7 @@ fn reject_invalid_encapsulation_inputs() {
         Err(Error::InvalidLength)
     ));
     assert!(matches!(
-        EncappedKey::from_slice(&[0u8; 64]),
+        EncapsulatedKey::from_slice(&[0u8; 64]),
         Err(Error::InvalidKey)
     ));
 

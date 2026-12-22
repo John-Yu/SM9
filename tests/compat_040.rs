@@ -1,0 +1,173 @@
+//! Compile and behaviour checks for the deprecated 0.4 API wrappers.
+#![allow(deprecated)]
+
+use hex_literal::hex;
+use sm9::*;
+use std::fs;
+use std::path::PathBuf;
+
+const MASTER_ENCRYPTION_KEY: [u8; 32] =
+    hex!("0001EDEE 3778F441 F8DEA3D9 FA0ACC4E 07EE36C9 3F9A0861 8AF4AD85 CEDE1C22");
+const MASTER_SIGNATURE_KEY: [u8; 32] =
+    hex!("000130E7 8459D785 45CB54C5 87E02CF4 80CE0B66 340F319F 348A1D5B 1F2DC5F4");
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("sm9-compat-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn legacy_sm9_encryption_api() {
+    let ciphertext = Sm9::encrypt("master_public_key.pem", b"Bob", b"hello");
+    assert_eq!(
+        Sm9::decrypt("bob_private_key.pem", b"Bob", ciphertext.clone()).unwrap(),
+        b"hello"
+    );
+    assert!(Sm9::decrypt("bob_private_key.pem", b"Alice", ciphertext).is_none());
+
+    let pk_pem = fs::read_to_string("master_public_key.pem").unwrap();
+    let sk_pem = fs::read_to_string("bob_private_key.pem").unwrap();
+    let ciphertext = Sm9::encrypt2(&pk_pem, b"Bob", b"hello");
+    assert_eq!(
+        Sm9::decrypt2(&sk_pem, b"Bob", ciphertext).unwrap(),
+        b"hello"
+    );
+}
+
+#[test]
+fn legacy_sm9_signature_api() {
+    let sig = Sm9::sign(
+        "master_signature_public_key.pem",
+        "alice_signature_private_key.pem",
+        b"message",
+    );
+    assert!(Sm9::verify(
+        "master_signature_public_key.pem",
+        b"Alice",
+        b"message",
+        &sig
+    ));
+
+    let mpk_pem = fs::read_to_string("master_signature_public_key.pem").unwrap();
+    let sk_pem = fs::read_to_string("alice_signature_private_key.pem").unwrap();
+    let sig2 = Sm9::sign2(&mpk_pem, &sk_pem, b"message");
+    assert!(Sm9::verify2(&mpk_pem, b"Alice", b"message", &sig2));
+
+    // Old Signature helper methods and conversions.
+    let bytes = sig.to_bytes();
+    assert_eq!(Signature::from_slice(&bytes).unwrap(), sig);
+    assert_eq!(Signature::from_bytes(&bytes).unwrap(), sig);
+    assert_eq!(Signature::new(sig.h_as_ref(), sig.s_as_ref()).unwrap(), sig);
+    assert_eq!(Signature::try_from(&bytes[..]).unwrap(), sig);
+    assert_eq!(Signature::default().h_as_ref().len(), 32);
+    assert_eq!(Signature::default().s_as_ref().len(), 65);
+}
+
+#[test]
+fn legacy_sm9_key_generation_api() {
+    let dir = temp_dir("kgc");
+    let enc_priv = dir.join("enc_master_private_key.pem");
+    let enc_pub = dir.join("enc_master_public_key.pem");
+    let bob_priv = dir.join("bob_private_key.pem");
+
+    Sm9::generate_master_private_key_to_pem(
+        &Fn::from_slice(&MASTER_ENCRYPTION_KEY).unwrap(),
+        &enc_priv,
+    );
+    Sm9::generate_master_public_key_to_pem(&enc_priv, &enc_pub);
+    Sm9::generate_user_private_key_to_pem(&enc_priv, b"Bob", &bob_priv);
+
+    assert_eq!(
+        MasterPrivateKey::read_pem_file(&enc_priv)
+            .unwrap()
+            .to_bytes()
+            .as_ref(),
+        &MASTER_ENCRYPTION_KEY
+    );
+    assert_eq!(
+        MasterPublicKey::read_pem_file(&enc_pub).unwrap(),
+        MasterPublicKey::read_pem_file("master_public_key.pem").unwrap()
+    );
+    assert_eq!(
+        UserPrivateKey::read_pem_file(&bob_priv).unwrap(),
+        UserPrivateKey::read_pem_file("bob_private_key.pem").unwrap()
+    );
+
+    let sig_priv = dir.join("sig_master_private_key.pem");
+    let sig_pub = dir.join("sig_master_public_key.pem");
+    let alice_priv = dir.join("alice_signature_private_key.pem");
+    Sm9::generate_master_private_key_to_pem(
+        &Fn::from_slice(&MASTER_SIGNATURE_KEY).unwrap(),
+        &sig_priv,
+    );
+    Sm9::generate_master_signature_public_key_to_pem(&sig_priv, &sig_pub);
+    Sm9::generate_user_signature_private_key_to_pem(&sig_priv, b"Alice", &alice_priv);
+    assert_eq!(
+        MasterSignaturePublicKey::read_pem_file(&sig_pub).unwrap(),
+        MasterSignaturePublicKey::read_pem_file("master_signature_public_key.pem").unwrap()
+    );
+    assert_eq!(
+        UserSignaturePrivateKey::read_pem_file(&alice_priv).unwrap(),
+        UserSignaturePrivateKey::read_pem_file("alice_signature_private_key.pem").unwrap()
+    );
+
+    let rand_priv = dir.join("random_master_private_key.pem");
+    Sm9::generate_random_master_private_key_to_pem(&rand_priv);
+    assert!(MasterPrivateKey::read_pem_file(&rand_priv).is_ok());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn legacy_encode_key_and_pem_label() {
+    let mpk = MasterPublicKey::read_pem_file("master_public_key.pem").unwrap();
+    assert!(mpk.to_key_der().is_ok());
+    let pem = mpk.to_pem().unwrap();
+    assert_eq!(MasterPublicKey::from_pem(&pem).unwrap(), mpk);
+    fn assert_pem_label<T: sec1::der::pem::PemLabel>() {}
+    assert_pem_label::<MasterPublicKey>();
+}
+
+#[test]
+fn legacy_key_exchange_api() {
+    let mpk = MasterPublicKey::read_pem_file("master_exchange_public_key.pem").unwrap();
+    let alice_id = b"Alice";
+    let alice_key = UserPrivateKey::read_pem_file("alice_exchange_private_key.pem").unwrap();
+    let bob_id = b"Bob";
+    let bob_key = UserPrivateKey::read_pem_file("bob_exchange_private_key.pem").unwrap();
+
+    let mut initiator = KeyExchanger::new(alice_id, &alice_key, &mpk, true).unwrap();
+    let mut responder = KeyExchanger::new(bob_id, &bob_key, &mpk, false).unwrap();
+
+    let ra = initiator.generate_ephemeral_secret(bob_id).unwrap();
+    let rb = responder.generate_ephemeral_secret(alice_id).unwrap();
+    let ra_received = EphemeralSecret::from_slice(ra.as_slice());
+    let rb_received = EphemeralSecret::from_slice(rb.as_slice());
+
+    let ska = initiator.generate_shared_secret(&rb_received).unwrap();
+    let skb = responder.generate_shared_secret(&ra_received).unwrap();
+    assert_eq!(ska, skb);
+
+    let sb = responder.generate_comfirmable_secret().unwrap();
+    let sb_received = ComfirmableSecret::from_slice(sb.as_slice());
+    assert!(initiator.comfirm(&sb_received).unwrap());
+
+    let sa = initiator.generate_comfirmable_secret().unwrap();
+    let sa_received = ComfirmableSecret::from_slice(sa.as_slice());
+    assert!(responder.comfirm(&sa_received).unwrap());
+}
+
+#[test]
+fn legacy_encapsulation_traits() {
+    let sender = MasterPublicKey::read_pem_file("master_public_key.pem").unwrap();
+    let recipient = UserPrivateKey::read_pem_file("bob_private_key.pem").unwrap();
+
+    let mut pk_recip: <Sm9EncappedKey as EncappedKey>::RecipientPublicKey = [0u8; 128].into();
+    pk_recip[..3].copy_from_slice(b"Bob");
+
+    let mut rng = rand::rng();
+    let (ek, ss1): (Sm9EncappedKey, _) = sender.try_encap(&mut rng, &pk_recip).unwrap();
+    let ss2 = recipient.try_decap(&ek).unwrap();
+    assert_eq!(ss1.as_bytes(), ss2.as_bytes());
+}

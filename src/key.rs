@@ -70,6 +70,14 @@ pub trait EncodeKey: Sized {
         Self::from_key_bytes(key.key)
     }
 
+    /// Deprecated 0.4 alias for [`to_der`](Self::to_der).
+    #[deprecated(note = "use EncodeKey::to_der")]
+    fn to_key_der(&self) -> der::Result<Document> {
+        let bytes = self.to_key_bytes();
+        let key = KeyDocument { key: &bytes };
+        Document::encode_msg(&key)
+    }
+
     /// Encode the key as a PEM string with LF line endings.
     fn to_pem(&self) -> Result<String, Error> {
         let der = self.to_der()?;
@@ -118,6 +126,10 @@ macro_rules! impl_encode_key {
             fn from_key_bytes(bytes: &[u8]) -> Result<Self, Error> {
                 Self::from_bytes(bytes)
             }
+        }
+
+        impl sec1::der::pem::PemLabel for $name {
+            const PEM_LABEL: &'static str = $label;
         }
     };
 }

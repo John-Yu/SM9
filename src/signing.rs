@@ -50,7 +50,7 @@ impl UserSignaturePrivateKey {
             // A6: Compute the element S = [l]ds
             let s = ds * l;
             // A7: Output (h, S), with S in uncompressed form (GM/T 0044.1-2016, 6.2.8)
-            return Signature::new(&h.to_slice(), &s.to_uncompressed());
+            return Signature::try_new(&h.to_slice(), &s.to_uncompressed());
         }
     }
 }

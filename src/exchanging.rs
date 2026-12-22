@@ -6,8 +6,10 @@ use sm3::{Digest, Sm3};
 use sm9_core::{G1, G2, Group, fast_pairing};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
+pub use crate::Error;
+pub use crate::SharedSecret;
 use crate::key::{MasterPublicKey, UserPrivateKey, parse_g1};
-use crate::{Error, Fn, SM9_HID_ENC, SharedSecret, hash_1_with_hid, kdf};
+use crate::{Fn, SM9_HID_ENC, hash_1_with_hid, kdf};
 
 /// A 64-byte uncompressed G1 point exchanged as an ephemeral public key
 /// (`R_A` or `R_B`) during the SM9 key exchange protocol.
@@ -16,7 +18,7 @@ pub struct EphemeralKey([u8; 64]);
 
 impl EphemeralKey {
     /// Parse an ephemeral key from its 64-byte uncompressed G1 encoding.
-    pub fn from_slice(bytes: &[u8]) -> Result<Self, Error> {
+    pub fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() != 64 {
             return Err(Error::InvalidKey);
         }
@@ -26,9 +28,24 @@ impl EphemeralKey {
         Ok(Self(key))
     }
 
+    /// Parse an ephemeral key from its 64-byte uncompressed G1 encoding.
+    ///
+    /// # Panics
+    /// Panics if `bytes` is not a valid 64-byte G1 point.
+    #[deprecated(note = "use EphemeralKey::try_from_slice or TryFrom<&[u8]>")]
+    pub fn from_slice(bytes: &[u8]) -> Self {
+        Self::try_from_slice(bytes).expect("invalid ephemeral key")
+    }
+
     /// The 64-byte uncompressed G1 encoding.
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
+    }
+
+    /// Deprecated alias for [`as_bytes`](Self::as_bytes).
+    #[deprecated(note = "use as_bytes")]
+    pub fn as_slice(&self) -> &[u8] {
+        self.as_bytes()
     }
 
     fn from_point(point: G1) -> Self {
@@ -46,7 +63,7 @@ impl TryFrom<&[u8]> for EphemeralKey {
     type Error = Error;
 
     fn try_from(bytes: &[u8]) -> Result<Self, Error> {
-        Self::from_slice(bytes)
+        Self::try_from_slice(bytes)
     }
 }
 
@@ -63,7 +80,7 @@ impl fmt::Debug for ConfirmableSecret {
 
 impl ConfirmableSecret {
     /// Parse a confirmation value from 32 bytes.
-    pub fn from_slice(bytes: &[u8]) -> Result<Self, Error> {
+    pub fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() != 32 {
             return Err(Error::InvalidLength);
         }
@@ -72,9 +89,24 @@ impl ConfirmableSecret {
         Ok(Self(secret))
     }
 
+    /// Parse a confirmation value from 32 bytes.
+    ///
+    /// # Panics
+    /// Panics if `bytes` is not 32 bytes long.
+    #[deprecated(note = "use ConfirmableSecret::try_from_slice or TryFrom<&[u8]>")]
+    pub fn from_slice(bytes: &[u8]) -> Self {
+        Self::try_from_slice(bytes).expect("invalid confirmable secret")
+    }
+
     /// The 32-byte confirmation value.
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
+    }
+
+    /// Deprecated alias for [`as_bytes`](Self::as_bytes).
+    #[deprecated(note = "use as_bytes")]
+    pub fn as_slice(&self) -> &[u8] {
+        self.as_bytes()
     }
 }
 
@@ -88,9 +120,17 @@ impl TryFrom<&[u8]> for ConfirmableSecret {
     type Error = Error;
 
     fn try_from(bytes: &[u8]) -> Result<Self, Error> {
-        Self::from_slice(bytes)
+        Self::try_from_slice(bytes)
     }
 }
+
+/// Deprecated 0.4 name for [`EphemeralKey`].
+#[deprecated(note = "use EphemeralKey")]
+pub type EphemeralSecret = EphemeralKey;
+
+/// Deprecated 0.4 name for [`ConfirmableSecret`].
+#[deprecated(note = "use ConfirmableSecret")]
+pub type ComfirmableSecret = ConfirmableSecret;
 
 /// State machine for the SM9 key exchange protocol.
 ///
@@ -124,7 +164,7 @@ impl KeyExchanger {
         user_key: &UserPrivateKey,
         public_key: &MasterPublicKey,
     ) -> Result<Self, Error> {
-        Self::new(user_id, user_key, public_key, true)
+        Self::with_role(user_id, user_key, public_key, true)
     }
 
     /// Create the responder side (party B) of the key exchange.
@@ -133,10 +173,21 @@ impl KeyExchanger {
         user_key: &UserPrivateKey,
         public_key: &MasterPublicKey,
     ) -> Result<Self, Error> {
-        Self::new(user_id, user_key, public_key, false)
+        Self::with_role(user_id, user_key, public_key, false)
     }
 
-    fn new(
+    /// Create a key exchange party.
+    #[deprecated(note = "use KeyExchanger::initiator or KeyExchanger::responder")]
+    pub fn new(
+        user_id: &[u8],
+        user_key: &UserPrivateKey,
+        public_key: &MasterPublicKey,
+        is_initiator: bool,
+    ) -> Result<Self, Error> {
+        Self::with_role(user_id, user_key, public_key, is_initiator)
+    }
+
+    fn with_role(
         user_id: &[u8],
         user_key: &UserPrivateKey,
         public_key: &MasterPublicKey,
@@ -186,6 +237,12 @@ impl KeyExchanger {
         self.s1 = None;
         self.s2 = None;
         Ok(own)
+    }
+
+    /// Deprecated 0.4 name for [`generate_ephemeral_key`](Self::generate_ephemeral_key).
+    #[deprecated(note = "use KeyExchanger::generate_ephemeral_key")]
+    pub fn generate_ephemeral_secret(&mut self, peer_id: &[u8]) -> Result<EphemeralKey, Error> {
+        self.generate_ephemeral_key(peer_id)
     }
 
     /// Derive the 16-byte shared secret from the peer's ephemeral key.
@@ -257,11 +314,11 @@ impl KeyExchanger {
         outer.extend_from_slice(&g1.to_slice());
         outer.extend_from_slice(&ha2[..]);
         let s1 = Sm3::digest(&outer);
-        self.s1 = Some(ConfirmableSecret::from_slice(&s1[..])?);
+        self.s1 = Some(ConfirmableSecret::try_from_slice(&s1[..])?);
 
         outer[0] = 0x83;
         let s2 = Sm3::digest(&outer);
-        self.s2 = Some(ConfirmableSecret::from_slice(&s2[..])?);
+        self.s2 = Some(ConfirmableSecret::try_from_slice(&s2[..])?);
 
         Ok(SharedSecret::new(sk))
     }
@@ -282,6 +339,12 @@ impl KeyExchanger {
         })
     }
 
+    /// Deprecated 0.4 name for [`confirmable_secret`](Self::confirmable_secret).
+    #[deprecated(note = "use KeyExchanger::confirmable_secret")]
+    pub fn generate_comfirmable_secret(&self) -> Result<ConfirmableSecret, Error> {
+        self.confirmable_secret()
+    }
+
     /// Check the peer's confirmation value.
     pub fn confirm(&self, peer_secret: &ConfirmableSecret) -> Result<bool, Error> {
         let (s1, s2) = match (&self.s1, &self.s2) {
@@ -293,5 +356,11 @@ impl KeyExchanger {
         } else {
             s2 == peer_secret
         })
+    }
+
+    /// Deprecated 0.4 name for [`confirm`](Self::confirm).
+    #[deprecated(note = "use KeyExchanger::confirm")]
+    pub fn comfirm(&self, peer_secret: &ConfirmableSecret) -> Result<bool, Error> {
+        self.confirm(peer_secret)
     }
 }
