@@ -18,6 +18,8 @@ Chinese national standard GM/T 0044-2016.**
   [`VerifyingKey`]); operations are methods on those values.
 - **Fallible API**: cryptographic operations and key parsing return `Result<T, sm9::Error>`;
   malformed keys, ciphertexts and signatures are reported as errors instead of panics.
+- **Backward compatible**: the 0.4 API (`Sm9`, the old key exchange and KEM traits, the original
+  `Signature` helpers) is still available behind deprecated wrappers that delegate to the typed API.
 - **Secure defaults**: randomized operations use the operating system RNG by default, and every
   operation has a `*_with_rng` variant that accepts a caller-supplied `CryptoRng`. Private keys and
   shared secrets are zeroized on drop.
@@ -61,8 +63,8 @@ let plaintext = bob_private.decrypt(b"Bob", &ciphertext).unwrap();
 assert_eq!(plaintext, message);
 
 // Key encapsulation mechanism (KEM).
-let (encapped_key, secret_a) = master_public.encapsulate(b"Bob", 32).unwrap();
-let secret_b = bob_private.decapsulate(b"Bob", &encapped_key, 32).unwrap();
+let (encapsulated_key, secret_a) = master_public.encapsulate(b"Bob", 32).unwrap();
+let secret_b = bob_private.decapsulate(b"Bob", &encapsulated_key, 32).unwrap();
 assert_eq!(secret_a.as_bytes(), secret_b.as_bytes());
 
 // Keys can be serialized as PEM and parsed back.
@@ -141,7 +143,7 @@ assert!(bob.confirm(&sa).unwrap());
 | :-- | :-- |
 | KGC key generation | [`MasterPrivateKey::generate`], [`master_public_key`], [`user_private_key`], [`master_signature_public_key`], [`user_signature_private_key`] |
 | Encryption | [`MasterPublicKey::encrypt`], [`UserPrivateKey::decrypt`] |
-| Key encapsulation | [`MasterPublicKey::encapsulate`], [`UserPrivateKey::decapsulate`], [`EncappedKey`], [`SharedSecret`] |
+| Key encapsulation | [`MasterPublicKey::encapsulate`], [`UserPrivateKey::decapsulate`], [`EncapsulatedKey`], [`SharedSecret`] |
 | Signing | [`UserSignaturePrivateKey::sign`], [`SigningKey`] |
 | Verification | [`MasterSignaturePublicKey::verify`], [`VerifyingKey`] |
 | Key exchange | [`KeyExchanger::initiator`], [`KeyExchanger::responder`], [`EphemeralKey`], [`ConfirmableSecret`] |
@@ -170,7 +172,9 @@ by the integration tests.
 
 ## Migrating from 0.4
 
-Version 0.5 replaces the static, file-path-based `Sm9::*` API with the typed API above:
+Version 0.5 introduces the typed API above. Existing 0.4 code keeps compiling: the old `Sm9::*`
+helpers, key exchange names, KEM traits and `Signature` helpers are retained as deprecated wrappers
+that delegate to the typed implementation. Deprecated items will be removed in a future release.
 
 | 0.4 | 0.5 |
 | :-- | :-- |
@@ -180,10 +184,19 @@ Version 0.5 replaces the static, file-path-based `Sm9::*` API with the typed API
 | `Sm9::verify(pk_path, id, msg, sig)` / `Sm9::verify2(...)` | `MasterSignaturePublicKey::read_pem_file(pk_path)?.verify(id, msg, &sig)` |
 | `Sm9::generate_*_to_pem(...)` | `MasterPrivateKey::generate()`, key derivation methods, then `EncodeKey::write_pem_file` |
 | `KeyExchanger::new(id, key, mpk, true/false)` | `KeyExchanger::initiator(id, key, mpk)` / `KeyExchanger::responder(id, key, mpk)` |
-| `ComfirmableSecret`, `comfirm`, `generate_ephemeral_secret` | `ConfirmableSecret`, `confirm`, `generate_ephemeral_key` |
-| `Encapsulator` / `Decapsulator` traits, `Sm9EncappedKey` (returned the raw pairing value `w`) | `MasterPublicKey::encapsulate` / `UserPrivateKey::decapsulate`, `EncappedKey`, `SharedSecret` (return the standard KDF output `K`) |
-| `Signature::new` -> `Option`, `h_as_ref` / `s_as_ref` | `Signature::new` -> `Result`, `h` / `s` |
-| `EncodeKey::write_pem_file(path, label, line_ending)` | `EncodeKey::write_pem_file(path)` |
+| `ComfirmableSecret`, `comfirm`, `generate_ephemeral_secret`, `generate_comfirmable_secret` | `ConfirmableSecret`, `confirm`, `generate_ephemeral_key`, `confirmable_secret` |
+| `Encapsulator` / `Decapsulator` traits, `Sm9EncappedKey` (returned the raw pairing value `w`) | `MasterPublicKey::encapsulate` / `UserPrivateKey::decapsulate`, `EncapsulatedKey`, `SharedSecret` (return the standard KDF output `K`) |
+| `Signature::new` -> `Option`, `Signature::from_bytes` -> `Option` | `Signature::try_new` -> `Result`, `Signature::try_from_bytes` -> `Result` |
+| `Signature::from_slice` -> `signature::Result`, `TryFrom` -> `signature::Error` | `Signature::try_from_slice` -> `Result<_, sm9::Error>` |
+| `h_as_ref` / `s_as_ref` | `h` / `s` |
+| `EncodeKey::to_key_der` | `EncodeKey::to_der` |
+| `EncodeKey::write_pem_file(path, label, line_ending)` | `EncodeKey::write_pem_file(path)` (label and line ending are fixed by the key type) |
+
+The 0.4 spellings are aliases or deprecated methods with the same behaviour. Two details are
+different in the compatibility layer: `EncodeKey` methods return `sm9::Error` rather than
+`der::Error`, and the old three-argument `write_pem_file(path, label, line_ending)` call is the only
+0.4 call shape that cannot be kept alongside the new one-argument method (use `to_pem()` or
+`write_pem_file(path)` instead).
 
 ## Security notes
 
@@ -204,8 +217,8 @@ cargo test
 ```
 
 The test suite checks the GM/T 0044.5 Annex A-D vectors (signature, key exchange, key
-encapsulation and public-key encryption) and exercises key encoding, error paths and the
-`SigningKey` / `VerifyingKey` wrappers.
+encapsulation and public-key encryption), exercises key encoding and error paths, and covers the
+`SigningKey` / `VerifyingKey` wrappers and the deprecated 0.4 compatibility API.
 
 ## Requirements
 
@@ -242,7 +255,7 @@ conditions.
 [`SigningKey`]: https://docs.rs/sm9/latest/sm9/struct.SigningKey.html
 [`VerifyingKey`]: https://docs.rs/sm9/latest/sm9/struct.VerifyingKey.html
 [`KeyExchanger`]: https://docs.rs/sm9/latest/sm9/struct.KeyExchanger.html
-[`EncappedKey`]: https://docs.rs/sm9/latest/sm9/struct.EncappedKey.html
+[`EncapsulatedKey`]: https://docs.rs/sm9/latest/sm9/struct.EncapsulatedKey.html
 [`SharedSecret`]: https://docs.rs/sm9/latest/sm9/struct.SharedSecret.html
 [`EphemeralKey`]: https://docs.rs/sm9/latest/sm9/struct.EphemeralKey.html
 [`ConfirmableSecret`]: https://docs.rs/sm9/latest/sm9/struct.ConfirmableSecret.html
