@@ -19,7 +19,8 @@ Chinese national standard GM/T 0044-2016.**
 - **Fallible API**: cryptographic operations and key parsing return `Result<T, sm9::Error>`;
   malformed keys, ciphertexts and signatures are reported as errors instead of panics.
 - **Backward compatible**: the 0.4 API (`Sm9`, the old key exchange and KEM traits, the original
-  `Signature` helpers) is still available behind deprecated wrappers that delegate to the typed API.
+  `Signature` helpers, and the original PEM/DER methods) is still available behind deprecated
+  wrappers that delegate to the typed API.
 - **Secure defaults**: randomized operations use the operating system RNG by default, and every
   operation has a `*_with_rng` variant that accepts a caller-supplied `CryptoRng`. Private keys and
   shared secrets are zeroized on drop.
@@ -69,8 +70,8 @@ assert_eq!(secret_a.as_bytes(), secret_b.as_bytes());
 
 // Keys can be serialized as PEM and parsed back.
 let pem = master_public.to_pem().unwrap();
-let master_public = MasterPublicKey::from_pem(&pem).unwrap();
-let bob_private = UserPrivateKey::from_pem(&bob_private.to_pem().unwrap()).unwrap();
+let master_public = MasterPublicKey::parse_pem(&pem).unwrap();
+let bob_private = UserPrivateKey::parse_pem(&bob_private.to_pem().unwrap()).unwrap();
 assert_eq!(
     master_public
         .encrypt(b"Bob", message)
@@ -147,7 +148,7 @@ assert!(bob.confirm(&sa).unwrap());
 | Signing | [`UserSignaturePrivateKey::sign`], [`SigningKey`] |
 | Verification | [`MasterSignaturePublicKey::verify`], [`VerifyingKey`] |
 | Key exchange | [`KeyExchanger::initiator`], [`KeyExchanger::responder`], [`EphemeralKey`], [`ConfirmableSecret`] |
-| Key encoding | [`EncodeKey`]: `to_pem`, `from_pem`, `to_der`, `from_der`, `write_pem_file`, `read_pem_file` |
+| Key encoding | [`EncodeKey`]: `to_pem`, `parse_pem`, `to_der`, `from_der`, `save_pem_file`, `load_pem_file` |
 
 All randomized methods have an explicit `*_with_rng` counterpart that takes a
 `rand::RngCore + rand::CryptoRng` source.
@@ -165,7 +166,7 @@ wrapped in PEM with a key-type-specific label:
 | `MasterSignaturePublicKey` | `SM9 MASTER SIGNATURE PUBLIC KEY` | 65-byte compressed G2 point |
 | `UserSignaturePrivateKey` | `SM9 USER SIGNATURE PRIVATE KEY` | 33-byte compressed G1 point |
 
-`from_bytes`, `from_der` and `from_pem` accept compressed, uncompressed and raw point encodings
+`from_bytes`, `from_der` and `parse_pem` accept compressed, uncompressed and raw point encodings
 for public keys and user private keys, and store them in canonical compressed form. The
 generated PEM files in the repository root are the GM/T 0044.5 Annex A-D test-vector keys used
 by the integration tests.
@@ -173,16 +174,17 @@ by the integration tests.
 ## Migrating from 0.4
 
 Version 0.5 introduces the typed API above. Existing 0.4 code keeps compiling: the old `Sm9::*`
-helpers, key exchange names, KEM traits and `Signature` helpers are retained as deprecated wrappers
-that delegate to the typed implementation. Deprecated items will be removed in a future release.
+helpers, key exchange names, KEM traits, `Signature` helpers and `EncodeKey` methods are retained as
+deprecated wrappers that delegate to the typed implementation. Deprecated items will be removed in a
+future release.
 
 | 0.4 | 0.5 |
 | :-- | :-- |
-| `Sm9::encrypt(path, id, msg)` / `Sm9::encrypt2(pem, id, msg)` | `MasterPublicKey::read_pem_file(path)?.encrypt(id, msg)` |
-| `Sm9::decrypt(path, id, ct)` / `Sm9::decrypt2(pem, id, ct)` | `UserPrivateKey::read_pem_file(path)?.decrypt(id, &ct)` |
-| `Sm9::sign(pk_path, sk_path, msg)` / `Sm9::sign2(pk_pem, sk_pem, msg)` | `UserSignaturePrivateKey::read_pem_file(sk_path)?.sign(&mpk, msg)` |
-| `Sm9::verify(pk_path, id, msg, sig)` / `Sm9::verify2(...)` | `MasterSignaturePublicKey::read_pem_file(pk_path)?.verify(id, msg, &sig)` |
-| `Sm9::generate_*_to_pem(...)` | `MasterPrivateKey::generate()`, key derivation methods, then `EncodeKey::write_pem_file` |
+| `Sm9::encrypt(path, id, msg)` / `Sm9::encrypt2(pem, id, msg)` | `MasterPublicKey::load_pem_file(path)?.encrypt(id, msg)` |
+| `Sm9::decrypt(path, id, ct)` / `Sm9::decrypt2(pem, id, ct)` | `UserPrivateKey::load_pem_file(path)?.decrypt(id, &ct)` |
+| `Sm9::sign(pk_path, sk_path, msg)` / `Sm9::sign2(pk_pem, sk_pem, msg)` | `UserSignaturePrivateKey::load_pem_file(sk_path)?.sign(&mpk, msg)` |
+| `Sm9::verify(pk_path, id, msg, sig)` / `Sm9::verify2(...)` | `MasterSignaturePublicKey::load_pem_file(pk_path)?.verify(id, msg, &sig)` |
+| `Sm9::generate_*_to_pem(...)` | `MasterPrivateKey::generate()`, key derivation methods, then `EncodeKey::save_pem_file` |
 | `KeyExchanger::new(id, key, mpk, true/false)` | `KeyExchanger::initiator(id, key, mpk)` / `KeyExchanger::responder(id, key, mpk)` |
 | `ComfirmableSecret`, `comfirm`, `generate_ephemeral_secret`, `generate_comfirmable_secret` | `ConfirmableSecret`, `confirm`, `generate_ephemeral_key`, `confirmable_secret` |
 | `Encapsulator` / `Decapsulator` traits, `Sm9EncappedKey` (returned the raw pairing value `w`) | `MasterPublicKey::encapsulate` / `UserPrivateKey::decapsulate`, `EncapsulatedKey`, `SharedSecret` (return the standard KDF output `K`) |
@@ -190,13 +192,14 @@ that delegate to the typed implementation. Deprecated items will be removed in a
 | `Signature::from_slice` -> `signature::Result`, `TryFrom` -> `signature::Error` | `Signature::try_from_slice` -> `Result<_, sm9::Error>` |
 | `h_as_ref` / `s_as_ref` | `h` / `s` |
 | `EncodeKey::to_key_der` | `EncodeKey::to_der` |
-| `EncodeKey::write_pem_file(path, label, line_ending)` | `EncodeKey::write_pem_file(path)` (label and line ending are fixed by the key type) |
+| `EncodeKey::write_pem_file(path, label, line_ending)` | `EncodeKey::save_pem_file(path)` |
+| `EncodeKey::read_pem_file(path)` | `EncodeKey::load_pem_file(path)` |
+| `EncodeKey::from_pem(pem)` | `EncodeKey::parse_pem(pem)` |
 
-The 0.4 spellings are aliases or deprecated methods with the same behaviour. Two details are
-different in the compatibility layer: `EncodeKey` methods return `sm9::Error` rather than
-`der::Error`, and the old three-argument `write_pem_file(path, label, line_ending)` call is the only
-0.4 call shape that cannot be kept alongside the new one-argument method (use `to_pem()` or
-`write_pem_file(path)` instead).
+The 0.4 `EncodeKey` methods keep their original signatures and `der::Result` return types as
+deprecated wrappers, while the new methods return `Result<_, sm9::Error>`. The only 0.4 public item
+that is not retained is the generic `exchanging::Secret<N>` wrapper; the concrete `EphemeralSecret`,
+`ComfirmableSecret` and `SharedSecret` types and their methods are kept.
 
 ## Security notes
 
