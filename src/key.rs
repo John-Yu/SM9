@@ -1,496 +1,349 @@
-//use hex_literal::hex;
-use sec1::{
-    consts::U32,
-    der::{
-        self, Decode, DecodeValue, Document, Encode, EncodeValue, Error, Header, Length, Reader,
-        Result, Sequence, Writer,
-        asn1::OctetStringRef,
-        pem::{LineEnding, PemLabel},
-    },
+//! SM9 key types, key generation and PEM/DER encoding.
+
+use core::fmt;
+use sec1::der::{
+    self, Decode, DecodeValue, Document, Encode, EncodeValue, Header, Length, Reader, Sequence,
+    Writer, asn1::OctetStringRef, pem::LineEnding,
 };
-use sm9_core::{G1, G2, Group, fast_pairing};
+use sm9_core::{G1, G2, Group};
 use std::path::Path;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-use crate::*;
-
-/// SEC1 encoded point for G1
-pub type EncodedPoint = sec1::EncodedPoint<U32>;
-
-macro_rules! key_impl {
-    ($name:ident) => {
-        #[derive(Clone, Debug, Default, Eq, PartialEq, ZeroizeOnDrop)]
-        pub struct $name(Vec<u8>);
-        impl $name {
-            pub(crate) fn new(private_key: &[u8]) -> Self {
-                let mut v: Vec<u8> = Vec::<u8>::new();
-                v.extend_from_slice(private_key);
-                Self(v)
-            }
-            pub(crate) fn as_slice(&self) -> &[u8] {
-                self.0.as_slice()
-            }
-        }
-
-        impl EncodeKey for $name {
-            fn to_key_der(&self) -> Result<Document> {
-                let a = PrivateKey::try_from(self.as_slice())?;
-                Document::try_from(&a)
-            }
-            fn read_pem_file(path: impl AsRef<Path>) -> Result<Self> {
-                let (label, doc) = Document::read_pem_file(path)?;
-                Self::validate_pem_label(&label)?;
-                let key: PrivateKey = doc.decode_msg()?;
-                Ok(Self::new(key.private_key))
-            }
-            fn from_pem(pem: &str) -> Result<Self> {
-                let (label, doc) =
-                    Document::from_pem(pem).map(|(label, doc)| (label.to_owned(), doc))?;
-                Self::validate_pem_label(&label)?;
-                let key: PrivateKey = doc.decode_msg()?;
-                Ok(Self::new(key.private_key))
-            }
-        }
-
-        impl Zeroize for $name {
-            fn zeroize(&mut self) {
-                self.0.zeroize()
-            }
-        }
-    };
-}
-
-#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
-pub struct PrivateKey<'a> {
-    // Private key data.
-    private_key: &'a [u8],
-}
+use crate::{Error, Fn, SM9_HID_ENC, SM9_HID_SIGN, hash_1_with_hid};
 
 const VERSION: u8 = 1;
-impl<'a> DecodeValue<'a> for PrivateKey<'a> {
+
+/// ASN.1 DER structure used for all SM9 keys:
+/// `SEQUENCE { version INTEGER (1), key OCTET STRING }`.
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+struct KeyDocument<'a> {
+    key: &'a [u8],
+}
+
+impl<'a> DecodeValue<'a> for KeyDocument<'a> {
     fn decode_value<R: Reader<'a>>(reader: &mut R, header: Header) -> der::Result<Self> {
         reader.read_nested(header.length, |reader| {
             if u8::decode(reader)? != VERSION {
                 return Err(der::Tag::Integer.value_error());
             }
-            let private_key = OctetStringRef::decode(reader)?.as_bytes();
-
-            Ok(PrivateKey { private_key })
+            let key = OctetStringRef::decode(reader)?.as_bytes();
+            Ok(KeyDocument { key })
         })
     }
 }
-impl EncodeValue for PrivateKey<'_> {
+
+impl EncodeValue for KeyDocument<'_> {
     fn value_len(&self) -> der::Result<Length> {
-        VERSION.encoded_len()? + OctetStringRef::new(self.private_key)?.encoded_len()?
+        VERSION.encoded_len()? + OctetStringRef::new(self.key)?.encoded_len()?
     }
 
     fn encode_value(&self, writer: &mut impl Writer) -> der::Result<()> {
         VERSION.encode(writer)?;
-        OctetStringRef::new(self.private_key)?.encode(writer)
-    }
-}
-impl<'a> Sequence<'a> for PrivateKey<'a> {}
-
-impl<'a> TryFrom<&'a [u8]> for PrivateKey<'a> {
-    type Error = Error;
-
-    fn try_from(bytes: &'a [u8]) -> Result<PrivateKey<'a>> {
-        Ok(Self { private_key: bytes })
-    }
-}
-impl TryFrom<PrivateKey<'_>> for Document {
-    type Error = Error;
-
-    fn try_from(private_key: PrivateKey<'_>) -> Result<Self> {
-        Document::try_from(&private_key)
+        OctetStringRef::new(self.key)?.encode(writer)
     }
 }
 
-impl TryFrom<&PrivateKey<'_>> for Document {
-    type Error = Error;
+impl<'a> Sequence<'a> for KeyDocument<'a> {}
 
-    fn try_from(private_key: &PrivateKey<'_>) -> Result<Self> {
-        Self::encode_msg(private_key)
-    }
-}
-
+/// Serialization and PEM/DER encoding for SM9 keys.
 pub trait EncodeKey: Sized {
-    /// Write ASN.1 DER-encoded key to the given path
-    fn write_pem_file(
-        &self,
-        path: impl AsRef<Path>,
-        label: &'static str,
-        line_ending: LineEnding,
-    ) -> Result<()> {
-        let doc = self.to_key_der()?;
-        doc.write_pem_file(path, label, line_ending)
+    /// PEM label used for this key type.
+    const PEM_LABEL: &'static str;
+
+    #[doc(hidden)]
+    fn to_key_bytes(&self) -> Vec<u8>;
+
+    #[doc(hidden)]
+    fn from_key_bytes(bytes: &[u8]) -> Result<Self, Error>;
+
+    /// Encode the key as an ASN.1 DER document.
+    fn to_der(&self) -> Result<Vec<u8>, Error> {
+        let bytes = self.to_key_bytes();
+        let key = KeyDocument { key: &bytes };
+        Ok(Document::encode_msg(&key)?.to_vec())
     }
-    /// Serialize a [`Document`] containing a ASN.1 DER-encoded key.
-    fn to_key_der(&self) -> Result<Document>;
-    /// Read key from given path
-    fn read_pem_file(path: impl AsRef<Path>) -> Result<Self>;
-    /// Read key from PEM
-    fn from_pem(pem: &str) -> Result<Self>;
+
+    /// Decode a key from an ASN.1 DER document.
+    fn from_der(der: &[u8]) -> Result<Self, Error> {
+        let doc = Document::try_from(der)?;
+        let key: KeyDocument<'_> = doc.decode_msg()?;
+        Self::from_key_bytes(key.key)
+    }
+
+    /// Encode the key as a PEM string with LF line endings.
+    fn to_pem(&self) -> Result<String, Error> {
+        let der = self.to_der()?;
+        let doc = Document::try_from(der.as_slice())?;
+        Ok(doc.to_pem(Self::PEM_LABEL, LineEnding::LF)?)
+    }
+
+    /// Decode a key from a PEM string.
+    fn from_pem(pem: &str) -> Result<Self, Error> {
+        let (label, doc) = Document::from_pem(pem)?;
+        if label != Self::PEM_LABEL {
+            return Err(Error::InvalidKey);
+        }
+        let key: KeyDocument<'_> = doc.decode_msg()?;
+        Self::from_key_bytes(key.key)
+    }
+
+    /// Write the key to a PEM file.
+    fn write_pem_file(&self, path: impl AsRef<Path>) -> Result<(), Error> {
+        let der = self.to_der()?;
+        let doc = Document::try_from(der.as_slice())?;
+        doc.write_pem_file(path, Self::PEM_LABEL, LineEnding::LF)?;
+        Ok(())
+    }
+
+    /// Read a key from a PEM file.
+    fn read_pem_file(path: impl AsRef<Path>) -> Result<Self, Error> {
+        let (label, doc) = Document::read_pem_file(path)?;
+        if label != Self::PEM_LABEL {
+            return Err(Error::InvalidKey);
+        }
+        let key: KeyDocument<'_> = doc.decode_msg()?;
+        Self::from_key_bytes(key.key)
+    }
 }
 
-// SM9 master private key.
-key_impl!(MasterPrivateKey);
-impl PemLabel for MasterPrivateKey {
-    const PEM_LABEL: &'static str = "SM9 MASTER PRIVATE KEY";
+macro_rules! impl_encode_key {
+    ($name:ty, $label:literal) => {
+        impl EncodeKey for $name {
+            const PEM_LABEL: &'static str = $label;
+
+            fn to_key_bytes(&self) -> Vec<u8> {
+                self.0.to_vec()
+            }
+
+            fn from_key_bytes(bytes: &[u8]) -> Result<Self, Error> {
+                Self::from_bytes(bytes)
+            }
+        }
+    };
 }
-/// SM9 master encryption/signature private key.
+
+macro_rules! impl_secret_debug {
+    ($name:ident) => {
+        impl fmt::Debug for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(concat!(stringify!($name), "(<redacted>)"))
+            }
+        }
+    };
+}
+
+/// Decode a G1 point from compressed (33 bytes), uncompressed (65 bytes) or
+/// raw x||y (64 bytes) encoding.
+pub(crate) fn parse_g1(bytes: &[u8]) -> Result<G1, Error> {
+    let point = match bytes.len() {
+        33 if bytes[0] == 2 || bytes[0] == 3 => G1::from_compressed(bytes),
+        64 => G1::from_slice(bytes),
+        65 => G1::from_uncompressed(bytes),
+        _ => return Err(Error::InvalidKey),
+    };
+    point.map_err(|_| Error::InvalidKey)
+}
+
+/// Decode a G2 point from compressed (65 bytes), uncompressed (129 bytes) or
+/// raw x||y (128 bytes) encoding.
+pub(crate) fn parse_g2(bytes: &[u8]) -> Result<G2, Error> {
+    let point = match bytes.len() {
+        65 if bytes[0] == 2 || bytes[0] == 3 => G2::from_compressed(bytes),
+        128 => G2::from_slice(bytes),
+        129 => G2::from_uncompressed(bytes),
+        _ => return Err(Error::InvalidKey),
+    };
+    point.map_err(|_| Error::InvalidKey)
+}
+
+/// SM9 master private key (the key generation centre's secret scalar).
+///
+/// GM/T 0044 uses separate master keys for encryption and signatures; generate a
+/// dedicated `MasterPrivateKey` for each role. Use [`master_public_key`](Self::master_public_key)
+/// and [`user_private_key`](Self::user_private_key) for encryption, or
+/// [`master_signature_public_key`](Self::master_signature_public_key) and
+/// [`user_signature_private_key`](Self::user_signature_private_key) for signatures.
+#[derive(Clone, Eq, PartialEq, Zeroize, ZeroizeOnDrop)]
+pub struct MasterPrivateKey([u8; 32]);
+
+impl_secret_debug!(MasterPrivateKey);
+
 impl MasterPrivateKey {
-    pub(crate) fn generate_master_public_key_to_pem(&self, path: impl AsRef<Path>) {
-        // master encryption private key
-        let ke = Fn::from_slice(self.as_slice()).unwrap();
-        // master encryption public key 𝑃𝑝𝑢𝑏−𝑒
-        let pub_e = G1::one() * ke;
-
-        let a = pub_e.to_compressed();
-        let user_key = MasterPublicKey::new(a.as_ref());
-
-        assert!(
-            user_key
-                .write_pem_file(path, MasterPublicKey::PEM_LABEL, LineEnding::CRLF)
-                .is_ok()
-        );
+    /// Generate a random master private key using the operating system RNG.
+    pub fn generate() -> Self {
+        Self::generate_with_rng(&mut rand::rng())
     }
-    pub(crate) fn generate_user_private_key_to_pem(&self, user_id: &[u8], path: impl AsRef<Path>) {
-        // master encryption private key
-        let ke = Fn::from_slice(self.as_slice()).unwrap();
-        let mut z = Vec::<u8>::new();
-        z.extend_from_slice(user_id);
-        z.push(SM9_HID_ENC);
-        let a = Sm9::hash_1(z.as_slice()).unwrap();
-        let t1 = a + ke;
-        let t2 = ke * t1.inverse().unwrap();
-        // encryption private key of the user
+
+    /// Generate a random master private key using the supplied RNG.
+    pub fn generate_with_rng<R: rand::RngCore + rand::CryptoRng + ?Sized>(rng: &mut R) -> Self {
+        loop {
+            let key = Fn::random(rng);
+            if !key.is_zero() {
+                return Self(key.to_slice());
+            }
+        }
+    }
+
+    /// Create a master private key from a 32-byte big-endian scalar.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() != 32 {
+            return Err(Error::InvalidKey);
+        }
+        let key = Fn::from_slice(bytes).ok_or(Error::InvalidKey)?;
+        if key.is_zero() {
+            return Err(Error::InvalidKey);
+        }
+        Ok(Self(key.to_slice()))
+    }
+
+    /// Return the 32-byte big-endian scalar. The buffer is zeroized on drop.
+    pub fn to_bytes(&self) -> Zeroizing<[u8; 32]> {
+        Zeroizing::new(self.0)
+    }
+
+    /// Derive the master public key for encryption (`P_pub-e` in G1).
+    pub fn master_public_key(&self) -> Result<MasterPublicKey, Error> {
+        let ke = self.scalar()?;
+        Ok(MasterPublicKey((G1::one() * ke).to_compressed().to_vec()))
+    }
+
+    /// Derive the encryption private key (`d_e` in G2) for `user_id`.
+    pub fn user_private_key(&self, user_id: &[u8]) -> Result<UserPrivateKey, Error> {
+        let ke = self.scalar()?;
+        let h1 = hash_1_with_hid(user_id, SM9_HID_ENC)?;
+        let t1 = h1 + ke;
+        let t2 = ke * t1.inverse().ok_or(Error::InvalidKey)?;
         let de = G2::one() * t2;
-        let a = de.to_compressed();
-        let user_key = UserPrivateKey::new(a.as_ref());
-        assert!(
-            user_key
-                .write_pem_file(path, UserPrivateKey::PEM_LABEL, LineEnding::CRLF)
-                .is_ok()
-        );
+        Ok(UserPrivateKey(de.to_compressed().to_vec()))
     }
-    // 5.3 Generation of the signature master key and the user's signature private key
-    pub(crate) fn generate_master_signature_public_key_to_pem(&self, path: impl AsRef<Path>) {
-        // master signature private key
-        let ks = Fn::from_slice(self.as_slice()).unwrap();
-        // master signature public key Ppub_s
-        let pub_s = G2::one() * ks;
 
-        let a = pub_s.to_compressed();
-        let key = MasterSignaturePublicKey::new(a.as_ref());
-
-        assert!(
-            key.write_pem_file(path, MasterSignaturePublicKey::PEM_LABEL, LineEnding::CRLF)
-                .is_ok()
-        );
+    /// Derive the master public key for signatures (`P_pub-s` in G2).
+    pub fn master_signature_public_key(&self) -> Result<MasterSignaturePublicKey, Error> {
+        let ks = self.scalar()?;
+        Ok(MasterSignaturePublicKey(
+            (G2::one() * ks).to_compressed().to_vec(),
+        ))
     }
-    // 5.3 Generation of the signature master key and the user's signature private key
-    pub(crate) fn generate_user_signature_private_key_to_pem(
+
+    /// Derive the signature private key (`d_s` in G1) for `user_id`.
+    pub fn user_signature_private_key(
         &self,
         user_id: &[u8],
-        path: impl AsRef<Path>,
-    ) {
-        // master signature private key
-        let ks = Fn::from_slice(self.as_slice()).unwrap();
-        let mut z = Vec::<u8>::new();
-        z.extend_from_slice(user_id);
-        z.push(SM9_HID_SIGN);
-        let a = Sm9::hash_1(z.as_slice()).unwrap();
-        let t1 = a + ks;
-        let t2 = ks * t1.inverse().unwrap();
-        // signature private key of the user
+    ) -> Result<UserSignaturePrivateKey, Error> {
+        let ks = self.scalar()?;
+        let h1 = hash_1_with_hid(user_id, SM9_HID_SIGN)?;
+        let t1 = h1 + ks;
+        let t2 = ks * t1.inverse().ok_or(Error::InvalidKey)?;
         let ds = G1::one() * t2;
-        let a = ds.to_compressed();
-        let user_key = UserSignaturePrivateKey::new(a.as_ref());
-        assert!(
-            user_key
-                .write_pem_file(path, UserSignaturePrivateKey::PEM_LABEL, LineEnding::CRLF)
-                .is_ok()
-        );
+        Ok(UserSignaturePrivateKey(ds.to_compressed().to_vec()))
+    }
+
+    fn scalar(&self) -> Result<Fn, Error> {
+        let scalar = Fn::from_slice(&self.0).ok_or(Error::InvalidKey)?;
+        if scalar.is_zero() {
+            Err(Error::InvalidKey)
+        } else {
+            Ok(scalar)
+        }
     }
 }
 
-// SM9 master encryption public key.
-key_impl!(MasterPublicKey);
-impl PemLabel for MasterPublicKey {
-    const PEM_LABEL: &'static str = "SM9 MASTER PUBLIC KEY";
-}
-/// SM9 master encryption public key.
+impl_encode_key!(MasterPrivateKey, "SM9 MASTER PRIVATE KEY");
+
+/// SM9 master public key for encryption (a point in G1).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MasterPublicKey(Vec<u8>);
+
 impl MasterPublicKey {
-    pub(crate) fn is_ok(&self) -> bool {
-        self.to_g1().is_some()
+    /// Parse a key from compressed, uncompressed or raw G1 point encoding.
+    /// The key is stored in compressed form.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        Ok(Self(parse_g1(bytes)?.to_compressed().to_vec()))
     }
-    pub(crate) fn to_g1(&self) -> Option<G1> {
-        let b = self.as_slice();
-        match b.len() {
-            33 => G1::from_compressed(b).ok(),
-            64 => G1::from_slice(b).ok(),
-            65 => G1::from_uncompressed(b).ok(),
-            _ => None,
-        }
-    }
-    // SM9 identity-based cryptographic algorithms
-    // Part 4: Key encapsulation mechanism and public key encryption algorithm
-    // 6.1.1 Key encapsulation algorithm
-    pub(crate) fn key_encapsulation(&self, usr_id: &[u8], klen: usize) -> (Vec<u8>, G1) {
-        // A1: Q = H1(ID||hid,N) * P1 + Ppube
-        let mut z = Vec::<u8>::new();
-        z.extend_from_slice(usr_id);
-        z.push(SM9_HID_ENC);
-        let h1 = Sm9::hash_1(z.as_slice()).unwrap();
-        let g1 = G1::one() * h1;
-        let pube = self.to_g1().expect("MasterPublicKey error");
-        let q = g1 + pube;
-        // A4: g = e(Ppube, P2)
-        let g = fast_pairing(pube, G2::one());
 
-        let mut c;
-        let mut k;
-        let rng = &mut rng();
-        loop {
-            // A2: rand r in [1, N-1]
-            let r = Fn::random(rng);
-            // just for test
-            //let r = Fn::from_slice(&hex!("0000AAC0 541779C8 FC45E3E2 CB25C12B 5D2576B2 129AE8BB 5EE2CBE5 EC9E785C")).unwrap();
-            // A3: C1 = r * Q
-            c = r * q;
-            // A5: w = g^r
-            let w = g.pow(r);
-            // A6: K = KDF(C || w || ID_B, klen), if K == 0, goto A2
-            let mut z = Vec::<u8>::new();
-            z.extend_from_slice(c.to_slice().as_ref());
-            z.extend_from_slice(w.to_slice().as_ref());
-            z.extend_from_slice(usr_id);
-
-            k = Sm9::kdf(z.as_ref(), klen).expect("klen maybe error");
-            if !k.iter().all(|&e| e == 0) {
-                break; // break loop
-            }
-        }
-        // A7: output (K, C)
-        (k, c)
+    /// The canonical compressed encoding of the key (33 bytes).
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
     }
-    // SM9 identity-based cryptographic algorithms
-    // Part 4: Key encapsulation mechanism and public key encryption algorithm
-    // 7.1.1 Encryption algorithm
-    pub(crate) fn encrypt(&self, usr_id: &[u8], m: &[u8]) -> Vec<u8> {
-        // A1 ~ A6(1)
-        let klen = m.len() + 32;
-        let (k, c1) = self.key_encapsulation(usr_id, klen);
-        // A6:(2) compute C2 = M ^ K1
-        let mut c2 = Vec::<u8>::new();
-        for (b, x) in m.iter().zip(k.iter()) {
-            c2.push(*b ^ *x);
-        }
-        let k2 = &k[m.len()..];
-        // A7: compute C3 = MAC(K2,C2)
-        let mut mac = HmacSm3::new_from_slice(k2).expect("HMAC can take key of any size");
-        mac.update(c2.as_slice());
-        let c3 = mac.finalize().into_bytes();
-        let mut c = Vec::<u8>::new();
-        // C1
-        c.extend_from_slice(c1.to_slice().as_ref());
-        // C3
-        c.extend_from_slice(c3.as_slice());
-        // C2
-        c.extend_from_slice(c2.as_slice());
-        // A8: Output ciphertext C = C1||C3||C2
-        c
+
+    pub(crate) fn to_g1(&self) -> Result<G1, Error> {
+        G1::from_compressed(&self.0).map_err(|_| Error::InvalidKey)
     }
 }
 
-// SM9 encryption private key of the user
-key_impl!(UserPrivateKey);
-impl PemLabel for UserPrivateKey {
-    const PEM_LABEL: &'static str = "SM9 USER PRIVATE KEY";
-}
-/// SM9 encryption private key of the user
+impl_encode_key!(MasterPublicKey, "SM9 MASTER PUBLIC KEY");
+
+/// SM9 encryption private key of a user (a point in G2).
+#[derive(Clone, Eq, PartialEq, Zeroize, ZeroizeOnDrop)]
+pub struct UserPrivateKey(Vec<u8>);
+
+impl_secret_debug!(UserPrivateKey);
+
 impl UserPrivateKey {
-    pub(crate) fn is_ok(&self) -> bool {
-        self.to_g2().is_some()
+    /// Parse a key from compressed, uncompressed or raw G2 point encoding.
+    /// The key is stored in compressed form.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        Ok(Self(parse_g2(bytes)?.to_compressed().to_vec()))
     }
-    pub(crate) fn to_g2(&self) -> Option<G2> {
-        let b = self.as_slice();
-        match b.len() {
-            65 => G2::from_compressed(b).ok(),
-            128 => G2::from_slice(b).ok(),
-            129 => G2::from_uncompressed(b).ok(),
-            _ => None,
-        }
+
+    /// Return the encoded private key bytes (65-byte compressed G2 point).
+    /// The buffer is zeroized on drop.
+    pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(self.0.clone())
     }
-    // SM9 identity-based cryptographic algorithms
-    // Part 4: Key encapsulation mechanism and public key encryption algorithm
-    // 6.2.1 Decapsulation algorithm
-    pub(crate) fn key_decapsulation(&self, usr_id: &[u8], klen: usize, c: &G1) -> Vec<u8> {
-        let de = self.to_g2().expect("UserPrivateKey error");
-        // B2: w = e(C, de);
-        let w = fast_pairing(*c, de);
-        // B3: K = KDF(C || w || ID, klen)
-        let mut z = Vec::<u8>::new();
-        z.extend_from_slice(c.to_slice().as_ref());
-        z.extend_from_slice(w.to_slice().as_ref());
-        z.extend_from_slice(usr_id);
-        let k = Sm9::kdf(z.as_slice(), klen).expect("klen maybe error");
-        // B4: output K
-        k
-    }
-    // SM9 identity-based cryptographic algorithms
-    // Part 4: Key encapsulation mechanism and public key encryption algorithm
-    // 7.2.1 Decryption algorithm
-    pub(crate) fn decrypt(&self, usr_id: &[u8], ciphertext: Vec<u8>) -> Option<Vec<u8>> {
-        if ciphertext.len() <= 64 + 32 {
-            return None;
-        }
-        // ciphertext = C1||C3||C2
-        let c1 = &ciphertext[..64];
-        let c3 = &ciphertext[64..96];
-        let c2 = &ciphertext[96..];
-        // B1: Convert the data type of C1 to a point on elliptic curve
-        let c = G1::from_slice(c1).expect("C1 error,not a point on curve");
-        // B2 and B3:(1)
-        let klen = c2.len() + 32;
-        let k = self.key_decapsulation(usr_id, klen, &c);
-        let k2 = &k[c2.len()..];
-        // B4: compute u = MAC(K2,C2), if u != C3, report an error and exit
-        let mut mac = HmacSm3::new_from_slice(k2).expect("HMAC can take key of any size");
-        mac.update(c2);
-        let binding = mac.finalize().into_bytes();
-        let u = binding.as_slice();
-        if u != c3 {
-            return None;
-        }
-        // B3:(2) compute M = C2 ^ K1
-        let mut m = Vec::<u8>::new();
-        for (b, x) in c2.iter().zip(k.iter()) {
-            m.push(*b ^ *x);
-        }
-        // B5: output plaintext M
-        Some(m)
+
+    pub(crate) fn to_g2(&self) -> Result<G2, Error> {
+        G2::from_compressed(&self.0).map_err(|_| Error::InvalidKey)
     }
 }
 
-// SM9 master signature public key
-key_impl!(MasterSignaturePublicKey);
-impl PemLabel for MasterSignaturePublicKey {
-    const PEM_LABEL: &'static str = "SM9 MASTER SIGNATURE PUBLIC KEY";
-}
-/// SM9 master signature public key
+impl_encode_key!(UserPrivateKey, "SM9 USER PRIVATE KEY");
+
+/// SM9 master public key for signatures (a point in G2).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MasterSignaturePublicKey(Vec<u8>);
+
 impl MasterSignaturePublicKey {
-    pub(crate) fn is_ok(&self) -> bool {
-        self.to_g2().is_some()
+    /// Parse a key from compressed, uncompressed or raw G2 point encoding.
+    /// The key is stored in compressed form.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        Ok(Self(parse_g2(bytes)?.to_compressed().to_vec()))
     }
-    pub(crate) fn to_g2(&self) -> Option<G2> {
-        let b = self.as_slice();
-        match b.len() {
-            65 => G2::from_compressed(b).ok(),
-            128 => G2::from_slice(b).ok(),
-            129 => G2::from_uncompressed(b).ok(),
-            _ => None,
-        }
+
+    /// The canonical compressed encoding of the key (65 bytes).
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
     }
-    // SM9 identity-based cryptographic algorithms
-    // Part 2: Digital signature algorithm
-    // 7.1 Digital signature verification algorithm
-    pub(crate) fn verify(&self, usr_id: &[u8], m: &[u8], (oh, os): (Vec<u8>, Vec<u8>)) -> bool {
-        // B1: Convert the data type of ℎ to an integer
-        let h = Fn::from_slice(oh.as_slice()).expect("signature h error");
-        // deal with both compress and uncompress form
-        let ep = EncodedPoint::from_bytes(os.as_slice()).expect("signature s error");
-        let ep_compressed = ep.compress();
-        // B2: Convert the data type of 𝑆′ to a point on the elliptic curve
-        // let s = G1::from_uncompressed(os.as_slice()).expect("signature s error");
-        let s = G1::from_compressed(ep_compressed.as_bytes()).expect("signature s error");
-        // Case 1: Direct conversion. 6.2.8 in GM/T 0044.1‒2016
-        // let s = G1::from_slice(os.as_slice()).expect("signature s error");
-        // B3: Compute the element 𝑔=𝑒(𝑃1,𝑃𝑝𝑢𝑏−𝑠)
-        let pub_s = self.to_g2().expect("MasterSignaturePublicKey error");
-        let g = fast_pairing(G1::one(), pub_s);
-        // B4: Compute the element 𝑡=𝑔^h
-        let t = g.pow(h);
-        // B5: Compute the integer ℎ1=𝐻1(𝐼𝐷𝐴||ℎ𝑖𝑑,𝑁);
-        let mut z = Vec::<u8>::new();
-        z.extend_from_slice(usr_id);
-        z.push(SM9_HID_SIGN);
-        let h1 = Sm9::hash_1(z.as_slice()).unwrap();
-        // B6: Compute the element 𝑃=[ℎ1]𝑃2+𝑃𝑝𝑢𝑏−𝑠
-        let p = G2::one() * h1 + pub_s;
-        // B7: Compute the element 𝑢=𝑒(𝑆,𝑃)
-        let u = fast_pairing(s, p);
-        // B8: Compute the element 𝑤′=𝑢∙𝑡
-        let w = u * t;
-        // B9: Compute an integer ℎ2=𝐻2(𝑀′||𝑤′,𝑁) and check whether ℎ2=ℎ′
-        let mut z = Vec::<u8>::new();
-        z.extend_from_slice(m);
-        z.extend_from_slice(w.to_slice().as_ref());
-        let h2 = Sm9::hash_2(z.as_slice()).unwrap();
-        h2 == h
+
+    pub(crate) fn to_g2(&self) -> Result<G2, Error> {
+        G2::from_compressed(&self.0).map_err(|_| Error::InvalidKey)
     }
 }
 
-// SM9 user signature private key.
-key_impl!(UserSignaturePrivateKey);
-impl PemLabel for UserSignaturePrivateKey {
-    const PEM_LABEL: &'static str = "SM9 USER SIGNATURE PRIVATE KEY";
-}
-/// SM9 user signature private key.
+impl_encode_key!(MasterSignaturePublicKey, "SM9 MASTER SIGNATURE PUBLIC KEY");
+
+/// SM9 signature private key of a user (a point in G1).
+#[derive(Clone, Eq, PartialEq, Zeroize, ZeroizeOnDrop)]
+pub struct UserSignaturePrivateKey(Vec<u8>);
+
+impl_secret_debug!(UserSignaturePrivateKey);
+
 impl UserSignaturePrivateKey {
-    pub(crate) fn is_ok(&self) -> bool {
-        self.to_g1().is_some()
+    /// Parse a key from compressed, uncompressed or raw G1 point encoding.
+    /// The key is stored in compressed form.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        Ok(Self(parse_g1(bytes)?.to_compressed().to_vec()))
     }
-    pub(crate) fn to_g1(&self) -> Option<G1> {
-        let b = self.as_slice();
-        match b.len() {
-            33 => G1::from_compressed(b).ok(),
-            64 => G1::from_slice(b).ok(),
-            65 => G1::from_uncompressed(b).ok(),
-            _ => None,
-        }
-    }
-    // SM9 identity-based cryptographic algorithms
-    // Part 2: Digital signature algorithm
-    // 6.1 Digital signature generation algorithm
-    pub(crate) fn sign(&self, msp: &MasterSignaturePublicKey, m: &[u8]) -> (Vec<u8>, Vec<u8>) {
-        // A1: Compute the element g = e(P1, Ppub_s)
-        let pub_s = msp.to_g2().expect("MasterSignaturePublicKey error");
-        let g = fast_pairing(G1::one(), pub_s);
-        let rng = &mut rng();
-        let mut h;
-        let mut l;
-        loop {
-            // A2: Generate a random integer r in [1, N-1]
-            let r = Fn::random(rng);
-            // just for test
-            //let r = Fn::from_slice(&hex!("00033C86 16B06704 813203DF D0096502 2ED15975 C662337A ED648835 DC4B1CBE")).unwrap();
-            // A3: Compute the element w = g^r
-            let w = g.pow(r);
-            // A4: Compute the integer ℎ=𝐻2(𝑀||𝑤,𝑁);
-            let mut z = Vec::<u8>::new();
-            z.extend_from_slice(m);
-            z.extend_from_slice(w.to_slice().as_ref());
-            h = Sm9::hash_2(z.as_slice()).unwrap();
-            // A5: Compute the integer 𝑙=(𝑟−ℎ) mod 𝑁; if 𝑙=0, go to Step A2;
-            l = r - h;
-            if !l.is_zero() {
-                break;
-            }
-        }
-        // A6: Compute the element 𝑆=[𝑙]𝑑𝑠
-        let ds = self.to_g1().expect("UserSignaturePrivateKey error");
-        let s = ds * l;
-        // A7: Output (ℎ,𝑆)
-        let mut oh = Vec::<u8>::new();
-        let mut os = Vec::<u8>::new();
-        oh.extend_from_slice(h.to_slice().as_ref());
-        //6.2.8 in GM/T 0044.1‒2016, uncompressed form
-        os.extend_from_slice(s.to_uncompressed().as_ref());
-        // Case 1: Direct conversion. //6.2.8 in GM/T 0044.1‒2016
-        // os.extend_from_slice(s.to_slice().as_ref());
 
-        (oh, os)
+    /// Return the encoded private key bytes (33-byte compressed G1 point).
+    /// The buffer is zeroized on drop.
+    pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(self.0.clone())
+    }
+
+    pub(crate) fn to_g1(&self) -> Result<G1, Error> {
+        G1::from_compressed(&self.0).map_err(|_| Error::InvalidKey)
     }
 }
+
+impl_encode_key!(UserSignaturePrivateKey, "SM9 USER SIGNATURE PRIVATE KEY");

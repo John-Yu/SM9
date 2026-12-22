@@ -1,37 +1,70 @@
 use sm9::*;
-use std::fs;
 
 #[test]
 fn test_encrypt_decrypt() {
     // SM9 identity-based cryptographic algorithms
     // Part 5: Parameter definition
     // Annex D: Example of public key encryption
+    let mpk = MasterPublicKey::read_pem_file("master_public_key.pem").unwrap();
+    let sk = UserPrivateKey::read_pem_file("bob_private_key.pem").unwrap();
     let usr_id = b"Bob";
     let txt = b"Chinese IBE standard";
-    let m = Sm9::encrypt("master_public_key.pem", usr_id, txt);
-    println!("{:02X?}", m);
 
-    let msg = Sm9::decrypt("bob_private_key.pem", usr_id, m).expect("decrypt error");
-    println!("{:02X?}", msg);
-    assert_eq!(msg.len(), txt.len());
-    assert_eq!(txt, msg.as_slice());
+    let ciphertext = mpk.encrypt(usr_id, txt).unwrap();
+    assert_eq!(ciphertext.len(), 64 + 32 + txt.len());
+
+    let msg = sk.decrypt(usr_id, &ciphertext).unwrap();
+    assert_eq!(msg.as_slice(), txt);
 }
+
 #[test]
 fn test_encrypt_decrypt2() {
-    // SM9 identity-based cryptographic algorithms
-    // Part 5: Parameter definition
-    // Annex D: Example of public key encryption
+    let master_public_key = std::fs::read_to_string("master_public_key.pem").unwrap();
+    let bob_private_key = std::fs::read_to_string("bob_private_key.pem").unwrap();
+    let mpk = MasterPublicKey::from_pem(&master_public_key).unwrap();
+    let sk = UserPrivateKey::from_pem(&bob_private_key).unwrap();
+
     let usr_id = b"Bob";
     let txt = b"Chinese IBE standard";
-    let master_public_key =
-        fs::read_to_string("master_public_key.pem").expect("read master_public_key.pem error");
-    let m = Sm9::encrypt2(&master_public_key, usr_id, txt);
-    println!("{:02X?}", m);
+    let ciphertext = mpk.encrypt(usr_id, txt).unwrap();
+    let msg = sk.decrypt(usr_id, &ciphertext).unwrap();
+    assert_eq!(msg.as_slice(), txt);
+}
 
-    let bob_private_key =
-        fs::read_to_string("bob_private_key.pem").expect("read bob_private_key.pem error");
-    let msg = Sm9::decrypt2(&bob_private_key, usr_id, m).expect("decrypt error");
-    println!("{:02X?}", msg);
-    assert_eq!(msg.len(), txt.len());
-    assert_eq!(txt, msg.as_slice());
+#[test]
+fn decrypt_rejects_wrong_identity() {
+    let mpk = MasterPublicKey::read_pem_file("master_public_key.pem").unwrap();
+    let sk = UserPrivateKey::read_pem_file("bob_private_key.pem").unwrap();
+    let ciphertext = mpk.encrypt(b"Bob", b"secret").unwrap();
+    assert!(matches!(
+        sk.decrypt(b"Alice", &ciphertext),
+        Err(Error::DecryptionFailed)
+    ));
+}
+
+#[test]
+fn decrypt_rejects_tampered_ciphertext() {
+    let mpk = MasterPublicKey::read_pem_file("master_public_key.pem").unwrap();
+    let sk = UserPrivateKey::read_pem_file("bob_private_key.pem").unwrap();
+    let mut ciphertext = mpk.encrypt(b"Bob", b"secret").unwrap();
+    let last = ciphertext.len() - 1;
+    ciphertext[last] ^= 1;
+    assert!(matches!(
+        sk.decrypt(b"Bob", &ciphertext),
+        Err(Error::DecryptionFailed)
+    ));
+}
+
+#[test]
+fn decrypt_rejects_malformed_ciphertext() {
+    let sk = UserPrivateKey::read_pem_file("bob_private_key.pem").unwrap();
+    assert!(matches!(
+        sk.decrypt(b"Bob", &[0u8; 95]),
+        Err(Error::InvalidCiphertext)
+    ));
+    // A 64-byte C1 that is not a valid curve point.
+    assert!(matches!(
+        sk.decrypt(b"Bob", &[0u8; 96]),
+        Err(Error::InvalidCiphertext)
+    ));
 }
