@@ -303,10 +303,10 @@ pub(crate) fn kdf(z: &[u8], mut klen: usize) -> Result<Vec<u8>, Error> {
     // Step 2: For i = 1 to ceil(klen / v):
     while klen > 0 {
         // Step 2.1: Compute Hai = Hv(Z || ct).
-        let mut v = Vec::with_capacity(z.len() + 4);
-        v.extend_from_slice(z);
-        v.extend_from_slice(&ct.to_be_bytes());
-        let ha = Sm3::digest(&v);
+        let mut sm3 = Sm3::new();
+        sm3.update(z);
+        sm3.update(ct.to_be_bytes());
+        let ha = sm3.finalize();
         // Step 2.2: ct++.
         ct = ct.checked_add(1).ok_or(Error::InvalidLength)?;
         let len = klen.min(32);
