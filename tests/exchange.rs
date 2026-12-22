@@ -24,8 +24,8 @@ fn test_key_exchange() {
     let rb = responder.generate_ephemeral_key(alice_id).unwrap();
 
     // A and B compute the same shared secret
-    let ska = initiator.generate_shared_secret(&rb).unwrap();
-    let skb = responder.generate_shared_secret(&ra).unwrap();
+    let ska = initiator.derive_shared_secret(&rb).unwrap();
+    let skb = responder.derive_shared_secret(&ra).unwrap();
     assert_eq!(ska.as_bytes(), skb.as_bytes());
     assert_eq!(ska.len(), 16);
 
@@ -50,8 +50,8 @@ fn confirm_rejects_wrong_secret() {
     let mut responder = KeyExchanger::responder(b"Bob", &bob_key, &mpk).unwrap();
     let ra = initiator.generate_ephemeral_key(b"Bob").unwrap();
     let rb = responder.generate_ephemeral_key(b"Alice").unwrap();
-    let _ = initiator.generate_shared_secret(&rb).unwrap();
-    let _ = responder.generate_shared_secret(&ra).unwrap();
+    let _ = initiator.derive_shared_secret(&rb).unwrap();
+    let _ = responder.derive_shared_secret(&ra).unwrap();
 
     // The initiator expects S_B from the responder, not the initiator's own S_A.
     let sa = initiator.confirmable_secret().unwrap();
@@ -72,11 +72,11 @@ fn reject_out_of_order_calls() {
         initiator.confirmable_secret(),
         Err(Error::InvalidState)
     ));
-    let _ = initiator.generate_shared_secret(&ra).unwrap();
+    let _ = initiator.derive_shared_secret(&ra).unwrap();
 
     let mut fresh = KeyExchanger::initiator(b"Alice", &alice_key, &mpk).unwrap();
     assert!(matches!(
-        fresh.generate_shared_secret(&ra),
+        fresh.derive_shared_secret(&ra),
         Err(Error::InvalidState)
     ));
     assert!(matches!(

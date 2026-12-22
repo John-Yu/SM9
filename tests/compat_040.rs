@@ -151,16 +151,24 @@ fn legacy_key_exchange_api() {
     let bob_id = b"Bob";
     let bob_key = UserPrivateKey::read_pem_file("bob_exchange_private_key.pem").unwrap();
 
+    let _: fn(
+        &[u8],
+        &UserPrivateKey,
+        &MasterPublicKey,
+        bool,
+    ) -> Result<KeyExchanger, sm9::exchanging::Error> = KeyExchanger::new;
     let mut initiator = KeyExchanger::new(alice_id, &alice_key, &mpk, true).unwrap();
     let mut responder = KeyExchanger::new(bob_id, &bob_key, &mpk, false).unwrap();
 
-    let ra = initiator.generate_ephemeral_secret(bob_id).unwrap();
-    let rb = responder.generate_ephemeral_secret(alice_id).unwrap();
+    let ra: EphemeralSecret = initiator.generate_ephemeral_secret(bob_id).unwrap();
+    let rb: EphemeralSecret = responder.generate_ephemeral_secret(alice_id).unwrap();
     let ra_received = EphemeralSecret::from_slice(ra.as_slice());
     let rb_received = EphemeralSecret::from_slice(rb.as_slice());
 
-    let ska = initiator.generate_shared_secret(&rb_received).unwrap();
-    let skb = responder.generate_shared_secret(&ra_received).unwrap();
+    let ska: sm9::exchanging::SharedSecret =
+        initiator.generate_shared_secret(&rb_received).unwrap();
+    let skb: sm9::exchanging::SharedSecret =
+        responder.generate_shared_secret(&ra_received).unwrap();
     assert_eq!(ska, skb);
 
     let sb = responder.generate_comfirmable_secret().unwrap();
@@ -170,6 +178,35 @@ fn legacy_key_exchange_api() {
     let sa = initiator.generate_comfirmable_secret().unwrap();
     let sa_received = ComfirmableSecret::from_slice(sa.as_slice());
     assert!(responder.comfirm(&sa_received).unwrap());
+}
+
+#[test]
+fn legacy_exchanging_secret_types() {
+    use generic_array::{
+        GenericArray,
+        typenum::{U16, U64},
+    };
+
+    let raw16 = [0x11u8; 16];
+    let shared: sm9::exchanging::SharedSecret = sm9::exchanging::Secret::from_slice(&raw16);
+    assert_eq!(shared.as_slice(), &raw16);
+    let from_new = sm9::exchanging::SharedSecret::new(*GenericArray::<u8, U16>::from_slice(&raw16));
+    assert_eq!(shared, from_new);
+    assert_eq!(
+        sm9::exchanging::SharedSecret::default().as_slice(),
+        &[0u8; 16]
+    );
+
+    let ephemeral: sm9::exchanging::EphemeralSecret =
+        sm9::exchanging::Secret::new(GenericArray::<u8, U64>::default());
+    assert_eq!(ephemeral.as_slice().len(), 64);
+    let confirm: sm9::exchanging::ComfirmableSecret = sm9::exchanging::Secret::default();
+    assert_eq!(confirm.as_slice().len(), 32);
+    let _: sm9::exchanging::ComfirmableSecret = sm9::exchanging::Secret::from_slice(&[0u8; 32]);
+
+    let err: sm9::exchanging::Error = sm9::exchanging::Error;
+    assert_eq!(err.to_string(), "error key exchanging!");
+    assert_eq!(err, sm9::exchanging::Error);
 }
 
 #[test]
