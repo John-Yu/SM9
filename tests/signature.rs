@@ -13,7 +13,7 @@ fn test_verify_vector() {
         "823C4B21 E4BD2DFE 1ED92C60 6653E996 66856315 2FC33F55 D7BFBB9B D9705ADB" // h
         "04 73BF9692 3CE58B6A D0E13E96 43A406D8 EB98417C 50EF1B29 CEF9ADB4 8B6D598C 856712F1 C2E0968A B7769F42 A99586AE D139D5B8 B3E15891 827CC2AC ED9BAA05" // s
     );
-    let sig = Signature::try_from(&sig_hex[..]).unwrap();
+    let sig = Signature::try_from_slice(&sig_hex[..]).unwrap();
     let mpk = MasterSignaturePublicKey::load_pem_file("master_signature_public_key.pem").unwrap();
 
     assert!(mpk.verify(user_id, m, &sig));

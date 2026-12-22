@@ -3,7 +3,7 @@
 
 use core::fmt;
 use generic_array::{ArrayLength, GenericArray, typenum};
-use rand::rng;
+use rand::{CryptoRng, RngCore, rng};
 use sm3::{Digest, Sm3};
 use sm9_core::{G1, G2, Group, fast_pairing};
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -229,9 +229,18 @@ impl KeyExchanger {
         })
     }
 
-    /// Generate this party's ephemeral key for `peer_id` and return it for
-    /// transmission to the peer.
+    /// Generate this party's ephemeral key for `peer_id` using the operating
+    /// system RNG and return it for transmission to the peer.
     pub fn generate_ephemeral_key(&mut self, peer_id: &[u8]) -> Result<EphemeralKey, Sm9Error> {
+        self.generate_ephemeral_key_with_rng(&mut rng(), peer_id)
+    }
+
+    /// Generate this party's ephemeral key for `peer_id` using the supplied RNG.
+    pub fn generate_ephemeral_key_with_rng<R: RngCore + CryptoRng + ?Sized>(
+        &mut self,
+        rng: &mut R,
+        peer_id: &[u8],
+    ) -> Result<EphemeralKey, Sm9Error> {
         if peer_id.is_empty() {
             return Err(Sm9Error::InvalidUserId);
         }
@@ -240,9 +249,8 @@ impl KeyExchanger {
         let h1 = hash_1_with_hid(peer_id, SM9_HID_ENC)?;
         let q = G1::one() * h1 + pube;
         // Step 2/3: generate a random r in [1, N-1] and compute R = [r]Q
-        let mut rng = rng();
         let r = loop {
-            let r = Fn::random(&mut rng);
+            let r = Fn::random(rng);
             if !r.is_zero() {
                 break r;
             }

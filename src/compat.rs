@@ -2,32 +2,36 @@
 
 use std::path::Path;
 
+use sec1::der::pem::{LineEnding, PemLabel};
+
+#[allow(deprecated)]
+use crate::Sm9;
 use crate::{
     EncodeKey, Fn, MasterPrivateKey, MasterPublicKey, MasterSignaturePublicKey, Signature,
     UserPrivateKey, UserSignaturePrivateKey,
 };
 
-/// Deprecated 0.4 static API.
-///
-/// This type keeps the 0.4 file-path and PEM-string helpers available as thin
-/// wrappers around the typed key API. New code should use the methods on the key
-/// types directly; see the README migration table.
-#[deprecated(note = "use the typed key API instead; see the README migration table")]
-pub struct Sm9;
-
 #[allow(deprecated)]
 impl Sm9 {
     /// Deprecated 0.4 helper; writes a master private key PEM file.
     pub fn generate_master_private_key_to_pem(ke: &Fn, path: impl AsRef<Path>) {
-        let key = MasterPrivateKey::from_bytes(&ke.to_slice()).expect("invalid master private key");
-        key.save_pem_file(path)
-            .expect("write master private key error");
+        let key = MasterPrivateKey::from_scalar_unchecked(ke.to_slice());
+        key.write_pem_file(
+            path,
+            <MasterPrivateKey as PemLabel>::PEM_LABEL,
+            LineEnding::CRLF,
+        )
+        .expect("write master private key error");
     }
 
     /// Deprecated 0.4 helper; writes a random master private key PEM file.
     pub fn generate_random_master_private_key_to_pem(path: impl AsRef<Path>) {
         MasterPrivateKey::generate()
-            .save_pem_file(path)
+            .write_pem_file(
+                path,
+                <MasterPrivateKey as PemLabel>::PEM_LABEL,
+                LineEnding::CRLF,
+            )
             .expect("write master private key error");
     }
 
@@ -40,7 +44,11 @@ impl Sm9 {
             .expect("read master_private_key_file error");
         key.master_public_key()
             .expect("derive master public key error")
-            .save_pem_file(master_public_key_file)
+            .write_pem_file(
+                master_public_key_file,
+                <MasterPublicKey as PemLabel>::PEM_LABEL,
+                LineEnding::CRLF,
+            )
             .expect("write master_public_key_file error");
     }
 
@@ -54,7 +62,11 @@ impl Sm9 {
             .expect("read master_private_key_file error");
         key.user_private_key(user_id)
             .expect("derive user private key error")
-            .save_pem_file(user_private_key_file)
+            .write_pem_file(
+                user_private_key_file,
+                <UserPrivateKey as PemLabel>::PEM_LABEL,
+                LineEnding::CRLF,
+            )
             .expect("write user_private_key_file error");
     }
 
@@ -67,7 +79,11 @@ impl Sm9 {
             .expect("read master_private_key_file error");
         key.master_signature_public_key()
             .expect("derive master signature public key error")
-            .save_pem_file(master_signature_public_key_file)
+            .write_pem_file(
+                master_signature_public_key_file,
+                <MasterSignaturePublicKey as PemLabel>::PEM_LABEL,
+                LineEnding::CRLF,
+            )
             .expect("write master_signature_public_key_file error");
     }
 
@@ -81,7 +97,11 @@ impl Sm9 {
             .expect("read master_signature_private_key_file error");
         key.user_signature_private_key(user_id)
             .expect("derive user signature private key error")
-            .save_pem_file(user_signature_private_key_file)
+            .write_pem_file(
+                user_signature_private_key_file,
+                <UserSignaturePrivateKey as PemLabel>::PEM_LABEL,
+                LineEnding::CRLF,
+            )
             .expect("write user_signature_private_key_file error");
     }
 

@@ -5,6 +5,7 @@ use hex_literal::hex;
 use sm9::*;
 use std::fs;
 use std::path::PathBuf;
+use zeroize::Zeroize;
 
 const MASTER_ENCRYPTION_KEY: [u8; 32] =
     hex!("0001EDEE 3778F441 F8DEA3D9 FA0ACC4E 07EE36C9 3F9A0861 8AF4AD85 CEDE1C22");
@@ -16,6 +17,23 @@ fn temp_dir(name: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+struct LegacyCustomKey;
+
+#[allow(deprecated)]
+impl EncodeKey for LegacyCustomKey {
+    fn to_key_der(&self) -> sec1::der::Result<sec1::der::Document> {
+        unimplemented!()
+    }
+
+    fn read_pem_file(_path: impl AsRef<std::path::Path>) -> sec1::der::Result<Self> {
+        unimplemented!()
+    }
+
+    fn from_pem(_pem: &str) -> sec1::der::Result<Self> {
+        unimplemented!()
+    }
 }
 
 #[test]
@@ -66,6 +84,23 @@ fn legacy_sm9_signature_api() {
 }
 
 #[test]
+fn legacy_signature_parsing_is_length_only() {
+    let raw = [0u8; Signature::BYTE_SIZE];
+    assert!(Signature::new(&raw[..32], &raw[32..]).is_some());
+    assert!(Signature::from_bytes(&raw).is_some());
+    assert!(Signature::from_slice(&raw).is_ok());
+    assert!(Signature::try_from(raw).is_ok());
+    assert!(Signature::try_from(&raw[..]).is_ok());
+    assert!(Signature::from_slice(&raw[..96]).is_err());
+
+    // The new API validates the point encoding.
+    assert!(matches!(
+        Signature::try_from_slice(&raw),
+        Err(Error::InvalidSignature)
+    ));
+}
+
+#[test]
 fn legacy_sm9_key_generation_api() {
     let dir = temp_dir("kgc");
     let enc_priv = dir.join("enc_master_private_key.pem");
@@ -90,6 +125,8 @@ fn legacy_sm9_key_generation_api() {
         MasterPublicKey::read_pem_file(&enc_pub).unwrap(),
         MasterPublicKey::read_pem_file("master_public_key.pem").unwrap()
     );
+    assert!(fs::read_to_string(&enc_priv).unwrap().contains("\r\n"));
+    assert!(fs::read_to_string(&enc_pub).unwrap().contains("\r\n"));
     assert_eq!(
         UserPrivateKey::read_pem_file(&bob_priv).unwrap(),
         UserPrivateKey::read_pem_file("bob_private_key.pem").unwrap()
@@ -141,6 +178,43 @@ fn legacy_encode_key_and_pem_label() {
 
     fn assert_pem_label<T: sec1::der::pem::PemLabel>() {}
     assert_pem_label::<MasterPublicKey>();
+}
+
+#[test]
+fn legacy_key_type_traits_and_encode_key_impl() {
+    fn assert_key_traits<
+        T: Clone
+            + std::fmt::Debug
+            + Default
+            + Eq
+            + PartialEq
+            + zeroize::Zeroize
+            + zeroize::ZeroizeOnDrop,
+    >() {
+    }
+    assert_key_traits::<MasterPublicKey>();
+    assert_key_traits::<UserPrivateKey>();
+
+    fn assert_encode_key<T: EncodeKey>() {}
+    assert_encode_key::<LegacyCustomKey>();
+
+    let default_pk = MasterPublicKey::default();
+    let doc = default_pk.to_key_der().unwrap();
+    let pem = doc
+        .to_pem(
+            <MasterPublicKey as sec1::der::pem::PemLabel>::PEM_LABEL,
+            sec1::der::pem::LineEnding::LF,
+        )
+        .unwrap();
+    // The 0.4 methods accept any DER key payload; the typed API validates it.
+    assert_eq!(MasterPublicKey::from_pem(&pem).unwrap(), default_pk);
+    assert!(matches!(
+        MasterPublicKey::parse_pem(&pem),
+        Err(Error::InvalidKey)
+    ));
+
+    let mut default_sk = UserPrivateKey::default();
+    default_sk.zeroize();
 }
 
 #[test]

@@ -3,7 +3,9 @@
 use core::fmt;
 use sec1::der::{
     self, Decode, DecodeValue, Document, Encode, EncodeValue, Header, Length, Reader, Sequence,
-    Writer, asn1::OctetStringRef, pem::LineEnding,
+    Writer,
+    asn1::OctetStringRef,
+    pem::{LineEnding, PemLabel},
 };
 use sm9_core::{G1, G2, Group};
 use std::path::Path;
@@ -45,72 +47,62 @@ impl EncodeValue for KeyDocument<'_> {
 
 impl<'a> Sequence<'a> for KeyDocument<'a> {}
 
+fn encode_key_document(bytes: &[u8]) -> der::Result<Document> {
+    Document::encode_msg(&KeyDocument { key: bytes })
+}
+
 /// Serialization and PEM/DER encoding for SM9 keys.
 pub trait EncodeKey: Sized {
-    /// PEM label used for this key type.
-    const PEM_LABEL: &'static str;
-
+    /// PEM label used by the default new-style PEM helpers.
+    ///
+    /// Built-in key types return their standard label. This default exists so that
+    /// 0.4 implementations of this trait keep compiling; override it if you want
+    /// the default `to_pem`, `save_pem_file` or `from_der` implementations for a
+    /// custom type.
     #[doc(hidden)]
-    fn to_key_bytes(&self) -> Vec<u8>;
-
-    #[doc(hidden)]
-    fn from_key_bytes(bytes: &[u8]) -> Result<Self, Error>;
+    fn pem_label() -> &'static str {
+        ""
+    }
 
     /// Encode the key as an ASN.1 DER document.
+    #[allow(deprecated)]
     fn to_der(&self) -> Result<Vec<u8>, Error> {
-        let bytes = self.to_key_bytes();
-        let key = KeyDocument { key: &bytes };
-        Ok(Document::encode_msg(&key)?.to_vec())
+        let doc = self.to_key_der()?;
+        Ok(doc.to_vec())
     }
 
     /// Decode a key from an ASN.1 DER document.
     fn from_der(der: &[u8]) -> Result<Self, Error> {
         let doc = Document::try_from(der)?;
-        let key: KeyDocument<'_> = doc.decode_msg()?;
-        Self::from_key_bytes(key.key)
-    }
-
-    /// Deprecated 0.4 alias for [`to_der`](Self::to_der).
-    #[deprecated(note = "use EncodeKey::to_der")]
-    fn to_key_der(&self) -> der::Result<Document> {
-        let bytes = self.to_key_bytes();
-        let key = KeyDocument { key: &bytes };
-        Document::encode_msg(&key)
+        let pem = doc.to_pem(Self::pem_label(), LineEnding::LF)?;
+        Self::parse_pem(&pem)
     }
 
     /// Encode the key as a PEM string with LF line endings.
+    #[allow(deprecated)]
     fn to_pem(&self) -> Result<String, Error> {
-        let der = self.to_der()?;
-        let doc = Document::try_from(der.as_slice())?;
-        Ok(doc.to_pem(Self::PEM_LABEL, LineEnding::LF)?)
+        let doc = self.to_key_der()?;
+        Ok(doc.to_pem(Self::pem_label(), LineEnding::LF)?)
     }
 
     /// Decode a key from a PEM string.
+    #[allow(deprecated)]
     fn parse_pem(pem: &str) -> Result<Self, Error> {
-        let (label, doc) = Document::from_pem(pem)?;
-        if label != Self::PEM_LABEL {
-            return Err(Error::InvalidKey);
-        }
-        let key: KeyDocument<'_> = doc.decode_msg()?;
-        Self::from_key_bytes(key.key)
+        Self::from_pem(pem).map_err(Into::into)
     }
 
     /// Save the key to a PEM file.
+    #[allow(deprecated)]
     fn save_pem_file(&self, path: impl AsRef<Path>) -> Result<(), Error> {
-        let der = self.to_der()?;
-        let doc = Document::try_from(der.as_slice())?;
-        doc.write_pem_file(path, Self::PEM_LABEL, LineEnding::LF)?;
+        let doc = self.to_key_der()?;
+        doc.write_pem_file(path, Self::pem_label(), LineEnding::LF)?;
         Ok(())
     }
 
     /// Load a key from a PEM file.
+    #[allow(deprecated)]
     fn load_pem_file(path: impl AsRef<Path>) -> Result<Self, Error> {
-        let (label, doc) = Document::read_pem_file(path)?;
-        if label != Self::PEM_LABEL {
-            return Err(Error::InvalidKey);
-        }
-        let key: KeyDocument<'_> = doc.decode_msg()?;
-        Self::from_key_bytes(key.key)
+        Self::read_pem_file(path).map_err(Into::into)
     }
 
     /// Deprecated 0.4 method; use [`save_pem_file`](Self::save_pem_file).
@@ -126,27 +118,17 @@ pub trait EncodeKey: Sized {
         doc.write_pem_file(path, label, line_ending)
     }
 
+    /// Deprecated 0.4 method; use [`to_der`](Self::to_der).
+    #[deprecated(note = "use EncodeKey::to_der")]
+    fn to_key_der(&self) -> der::Result<Document>;
+
     /// Deprecated 0.4 method; use [`parse_pem`](Self::parse_pem).
     #[deprecated(note = "use EncodeKey::parse_pem")]
-    fn from_pem(pem: &str) -> der::Result<Self> {
-        let (label, doc) = Document::from_pem(pem)?;
-        if label != Self::PEM_LABEL {
-            return Err(legacy_encoding_error());
-        }
-        let key: KeyDocument<'_> = doc.decode_msg()?;
-        Self::from_key_bytes(key.key).map_err(|_| legacy_encoding_error())
-    }
+    fn from_pem(pem: &str) -> der::Result<Self>;
 
     /// Deprecated 0.4 method; use [`load_pem_file`](Self::load_pem_file).
     #[deprecated(note = "use EncodeKey::load_pem_file")]
-    fn read_pem_file(path: impl AsRef<Path>) -> der::Result<Self> {
-        let (label, doc) = Document::read_pem_file(path)?;
-        if label != Self::PEM_LABEL {
-            return Err(legacy_encoding_error());
-        }
-        let key: KeyDocument<'_> = doc.decode_msg()?;
-        Self::from_key_bytes(key.key).map_err(|_| legacy_encoding_error())
-    }
+    fn read_pem_file(path: impl AsRef<Path>) -> der::Result<Self>;
 }
 
 fn legacy_encoding_error() -> der::Error {
@@ -154,20 +136,93 @@ fn legacy_encoding_error() -> der::Error {
 }
 
 macro_rules! impl_encode_key {
-    ($name:ty, $label:literal) => {
+    ($name:ident, $label:literal) => {
+        impl $name {
+            fn from_legacy_key_bytes(bytes: &[u8]) -> der::Result<Self> {
+                Self::from_bytes(bytes).map_err(|_| legacy_encoding_error())
+            }
+        }
+        impl_encode_key!(@impl $name, $label);
+    };
+    ($name:ident, $label:literal, raw_vec) => {
+        impl $name {
+            fn from_legacy_key_bytes(bytes: &[u8]) -> der::Result<Self> {
+                Ok(Self(bytes.to_vec()))
+            }
+        }
+        impl_encode_key!(@impl $name, $label);
+    };
+    (@impl $name:ident, $label:literal) => {
+        #[allow(deprecated)]
         impl EncodeKey for $name {
-            const PEM_LABEL: &'static str = $label;
-
-            fn to_key_bytes(&self) -> Vec<u8> {
-                self.0.to_vec()
+            fn pem_label() -> &'static str {
+                $label
             }
 
-            fn from_key_bytes(bytes: &[u8]) -> Result<Self, Error> {
-                Self::from_bytes(bytes)
+            fn to_der(&self) -> Result<Vec<u8>, Error> {
+                let bytes = self.0.to_vec();
+                Ok(encode_key_document(&bytes)?.to_vec())
+            }
+
+            fn from_der(der: &[u8]) -> Result<Self, Error> {
+                let doc = Document::try_from(der)?;
+                let key: KeyDocument<'_> = doc.decode_msg()?;
+                Self::from_bytes(key.key)
+            }
+
+            fn to_pem(&self) -> Result<String, Error> {
+                let bytes = self.0.to_vec();
+                let doc = encode_key_document(&bytes)?;
+                Ok(doc.to_pem($label, LineEnding::LF)?)
+            }
+
+            fn parse_pem(pem: &str) -> Result<Self, Error> {
+                let (label, doc) = Document::from_pem(pem)?;
+                if label != $label {
+                    return Err(Error::InvalidKey);
+                }
+                let key: KeyDocument<'_> = doc.decode_msg()?;
+                Self::from_bytes(key.key)
+            }
+
+            fn save_pem_file(&self, path: impl AsRef<Path>) -> Result<(), Error> {
+                let bytes = self.0.to_vec();
+                let doc = encode_key_document(&bytes)?;
+                doc.write_pem_file(path, $label, LineEnding::LF)?;
+                Ok(())
+            }
+
+            fn load_pem_file(path: impl AsRef<Path>) -> Result<Self, Error> {
+                let (label, doc) = Document::read_pem_file(path)?;
+                if label != $label {
+                    return Err(Error::InvalidKey);
+                }
+                let key: KeyDocument<'_> = doc.decode_msg()?;
+                Self::from_bytes(key.key)
+            }
+
+            fn to_key_der(&self) -> der::Result<Document> {
+                let bytes = self.0.to_vec();
+                encode_key_document(&bytes)
+            }
+
+            fn from_pem(pem: &str) -> der::Result<Self> {
+                let (label, doc) = Document::from_pem(pem)
+                    .map(|(label, doc)| (label.to_owned(), doc))?;
+                <Self as PemLabel>::validate_pem_label(&label)?;
+                let key: KeyDocument<'_> = doc.decode_msg()?;
+                Self::from_legacy_key_bytes(key.key)
+            }
+
+            fn read_pem_file(path: impl AsRef<Path>) -> der::Result<Self> {
+                let (label, doc) = Document::read_pem_file(path)?;
+                <Self as PemLabel>::validate_pem_label(&label)?;
+                let key: KeyDocument<'_> = doc.decode_msg()?;
+                Self::from_legacy_key_bytes(key.key)
             }
         }
 
-        impl sec1::der::pem::PemLabel for $name {
+        impl PemLabel for $name {
             const PEM_LABEL: &'static str = $label;
         }
     };
@@ -247,6 +302,14 @@ impl MasterPrivateKey {
         Ok(Self(key.to_slice()))
     }
 
+    /// Construct a master private key without checking for the zero scalar.
+    ///
+    /// Used only by the deprecated 0.4 `Sm9` file helper, which did not reject
+    /// the zero scalar.
+    pub(crate) fn from_scalar_unchecked(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
     /// Return the 32-byte big-endian scalar. The buffer is zeroized on drop.
     pub fn to_bytes(&self) -> Zeroizing<[u8; 32]> {
         Zeroizing::new(self.0)
@@ -302,7 +365,7 @@ impl MasterPrivateKey {
 impl_encode_key!(MasterPrivateKey, "SM9 MASTER PRIVATE KEY");
 
 /// SM9 master public key for encryption (a point in G1).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Zeroize, ZeroizeOnDrop)]
 pub struct MasterPublicKey(Vec<u8>);
 
 impl MasterPublicKey {
@@ -322,10 +385,10 @@ impl MasterPublicKey {
     }
 }
 
-impl_encode_key!(MasterPublicKey, "SM9 MASTER PUBLIC KEY");
+impl_encode_key!(MasterPublicKey, "SM9 MASTER PUBLIC KEY", raw_vec);
 
 /// SM9 encryption private key of a user (a point in G2).
-#[derive(Clone, Eq, PartialEq, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Default, Eq, PartialEq, Zeroize, ZeroizeOnDrop)]
 pub struct UserPrivateKey(Vec<u8>);
 
 impl_secret_debug!(UserPrivateKey);
@@ -348,7 +411,7 @@ impl UserPrivateKey {
     }
 }
 
-impl_encode_key!(UserPrivateKey, "SM9 USER PRIVATE KEY");
+impl_encode_key!(UserPrivateKey, "SM9 USER PRIVATE KEY", raw_vec);
 
 /// SM9 master public key for signatures (a point in G2).
 #[derive(Clone, Debug, Eq, PartialEq)]
