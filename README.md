@@ -127,8 +127,8 @@ let ra = alice.generate_ephemeral_key(b"Bob").unwrap();
 let rb = bob.generate_ephemeral_key(b"Alice").unwrap();
 
 // Both sides derive the same 16-byte shared secret.
-let sk_a = alice.generate_shared_secret(&rb).unwrap();
-let sk_b = bob.generate_shared_secret(&ra).unwrap();
+let sk_a = alice.derive_shared_secret(&rb).unwrap();
+let sk_b = bob.derive_shared_secret(&ra).unwrap();
 assert_eq!(sk_a.as_bytes(), sk_b.as_bytes());
 
 // Optional key confirmation: B sends S_B to A, A sends S_A to B.
@@ -147,7 +147,7 @@ assert!(bob.confirm(&sa).unwrap());
 | Key encapsulation | [`MasterPublicKey::encapsulate`], [`UserPrivateKey::decapsulate`], [`EncapsulatedKey`], [`SharedSecret`] |
 | Signing | [`UserSignaturePrivateKey::sign`], [`SigningKey`] |
 | Verification | [`MasterSignaturePublicKey::verify`], [`VerifyingKey`] |
-| Key exchange | [`KeyExchanger::initiator`], [`KeyExchanger::responder`], [`EphemeralKey`], [`ConfirmableSecret`] |
+| Key exchange | [`KeyExchanger::initiator`], [`KeyExchanger::responder`], [`derive_shared_secret`], [`EphemeralKey`], [`ConfirmableSecret`] |
 | Key encoding | [`EncodeKey`]: `to_pem`, `parse_pem`, `to_der`, `from_der`, `save_pem_file`, `load_pem_file` |
 
 All randomized methods have an explicit `*_with_rng` counterpart that takes a
@@ -186,6 +186,7 @@ future release.
 | `Sm9::verify(pk_path, id, msg, sig)` / `Sm9::verify2(...)` | `MasterSignaturePublicKey::load_pem_file(pk_path)?.verify(id, msg, &sig)` |
 | `Sm9::generate_*_to_pem(...)` | `MasterPrivateKey::generate()`, key derivation methods, then `EncodeKey::save_pem_file` |
 | `KeyExchanger::new(id, key, mpk, true/false)` | `KeyExchanger::initiator(id, key, mpk)` / `KeyExchanger::responder(id, key, mpk)` |
+| `KeyExchanger::generate_shared_secret(&EphemeralSecret)` | `KeyExchanger::derive_shared_secret(&EphemeralKey)` |
 | `ComfirmableSecret`, `comfirm`, `generate_ephemeral_secret`, `generate_comfirmable_secret` | `ConfirmableSecret`, `confirm`, `generate_ephemeral_key`, `confirmable_secret` |
 | `Encapsulator` / `Decapsulator` traits, `Sm9EncappedKey` (returned the raw pairing value `w`) | `MasterPublicKey::encapsulate` / `UserPrivateKey::decapsulate`, `EncapsulatedKey`, `SharedSecret` (return the standard KDF output `K`) |
 | `Signature::new` -> `Option`, `Signature::from_bytes` -> `Option` | `Signature::try_new` -> `Result`, `Signature::try_from_bytes` -> `Result` |
@@ -196,10 +197,10 @@ future release.
 | `EncodeKey::read_pem_file(path)` | `EncodeKey::load_pem_file(path)` |
 | `EncodeKey::from_pem(pem)` | `EncodeKey::parse_pem(pem)` |
 
-The 0.4 `EncodeKey` methods keep their original signatures and `der::Result` return types as
-deprecated wrappers, while the new methods return `Result<_, sm9::Error>`. The only 0.4 public item
-that is not retained is the generic `exchanging::Secret<N>` wrapper; the concrete `EphemeralSecret`,
-`ComfirmableSecret` and `SharedSecret` types and their methods are kept.
+All 0.4 public items are retained as deprecated wrappers with their original signatures, including
+the `EncodeKey` methods, `exchanging::Secret<N>`, the concrete key-exchange secret aliases and the old
+`exchanging::Error` type. The new methods return `Result<_, sm9::Error>` and use the new types, so
+existing 0.4 code compiles with deprecation warnings.
 
 ## Security notes
 
@@ -276,4 +277,5 @@ conditions.
 [`MasterSignaturePublicKey::verify`]: https://docs.rs/sm9/latest/sm9/struct.MasterSignaturePublicKey.html#method.verify
 [`KeyExchanger::initiator`]: https://docs.rs/sm9/latest/sm9/struct.KeyExchanger.html#method.initiator
 [`KeyExchanger::responder`]: https://docs.rs/sm9/latest/sm9/struct.KeyExchanger.html#method.responder
+[`derive_shared_secret`]: https://docs.rs/sm9/latest/sm9/struct.KeyExchanger.html#method.derive_shared_secret
 [`Error::DecryptionFailed`]: https://docs.rs/sm9/latest/sm9/enum.Error.html#variant.DecryptionFailed
