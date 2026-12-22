@@ -1,6 +1,6 @@
 //! SM9 key encapsulation mechanism and public key encryption (GM/T 0044.4-2016).
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use rand::{CryptoRng, RngCore, rng};
 use sm3::Sm3;
 use sm9_core::{G1, G2, Group, fast_pairing};

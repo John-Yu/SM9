@@ -16,8 +16,8 @@ readme = "README.md"
 [dependencies]
 rand = "0.9.1"
 sec1 = { version = "0.7.3", features = ["alloc", "pem", "std"] }
-sm3 = "0.4.2"
-hmac = "0.12.1"
+sm3 = "0.5.0"
+hmac = "0.13.0"
 signature = "3.0.0"
 sm9_core = "0.5.0"
 zeroize = { version = "1.8.1", features = ["zeroize_derive"] }
