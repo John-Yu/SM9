@@ -21,7 +21,7 @@ hmac = "0.13.0"
 signature = "3.0.0"
 sm9_core = "0.5.0"
 zeroize = { version = "1.8.1", features = ["zeroize_derive"] }
-# Used only by the deprecated 0.4 KEM compatibility traits.
+# Used by the deprecated 0.4 key exchange and KEM compatibility types.
 generic-array = "1.2.0"
 
 [dev-dependencies]

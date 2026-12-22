@@ -199,8 +199,14 @@ future release.
 
 All 0.4 public items are retained as deprecated wrappers with their original signatures, including
 the `EncodeKey` methods, `exchanging::Secret<N>`, the concrete key-exchange secret aliases and the old
-`exchanging::Error` type. The new methods return `Result<_, sm9::Error>` and use the new types, so
-existing 0.4 code compiles with deprecation warnings.
+`exchanging::Error` type; existing `EncodeKey` implementations also keep compiling. The new methods
+return `Result<_, sm9::Error>` and use the new types, so existing 0.4 code compiles with deprecation
+warnings.
+
+Dependency note: `sm9` 0.5 uses `signature` 3.0, `sm3` 0.5 and `hmac` 0.13. Code that names
+`signature` 2.x types or traits directly (for example the `signature::Error` returned by the old
+`Signature::from_slice`) should update its `signature` dependency to 3.0. The new `Signature::try_*`
+methods return `Result<_, sm9::Error>` and do not require a direct `signature` dependency.
 
 ## Security notes
 
