@@ -1,6 +1,7 @@
 use hex_literal::hex;
+use signature::{Signer, Verifier};
 use sm9::*;
-use std::fs;
+
 #[test]
 // test data follow "SM9 identity-based cryptographic algorithms"
 // Part 5: Parameter definition
@@ -9,63 +10,80 @@ fn test_verify_vector() {
     let m = b"Chinese IBS standard";
     let user_id = b"Alice";
     let sig_hex = hex!(
-    "823C4B21 E4BD2DFE 1ED92C60 6653E996 66856315 2FC33F55 D7BFBB9B D9705ADB" // h
-    "04 73BF9692 3CE58B6A D0E13E96 43A406D8 EB98417C 50EF1B29 CEF9ADB4 8B6D598C 856712F1 C2E0968A B7769F42 A99586AE D139D5B8 B3E15891 827CC2AC ED9BAA05" // s
+        "823C4B21 E4BD2DFE 1ED92C60 6653E996 66856315 2FC33F55 D7BFBB9B D9705ADB" // h
+        "04 73BF9692 3CE58B6A D0E13E96 43A406D8 EB98417C 50EF1B29 CEF9ADB4 8B6D598C 856712F1 C2E0968A B7769F42 A99586AE D139D5B8 B3E15891 827CC2AC ED9BAA05" // s
     );
-    let sig = Signature::try_from(&sig_hex).unwrap();
+    let sig = Signature::try_from_slice(&sig_hex[..]).unwrap();
+    let mpk = MasterSignaturePublicKey::load_pem_file("master_signature_public_key.pem").unwrap();
 
-    assert!(Sm9::verify(
-        "master_signature_public_key.pem",
-        user_id,
-        m,
-        &sig
-    ));
+    assert!(mpk.verify(user_id, m, &sig));
+    assert!(!mpk.verify(b"Bob", m, &sig));
+    assert!(!mpk.verify(user_id, b"tampered message", &sig));
 }
+
 #[test]
-// test data follow "SM9 identity-based cryptographic algorithms"
-// Part 5: Parameter definition
-// Annex A: Example of digital signature algorithm
 fn test_signature_verify() {
     let m = b"Chinese IBS standard";
     let user_id = b"Alice";
-    let sig = Sm9::sign(
-        "master_signature_public_key.pem",
-        "alice_signature_private_key.pem",
-        m,
-    );
-    println!("{:02X?}", sig.h_as_ref());
-    println!("{:02X?}", sig.s_as_ref());
+    let mpk = MasterSignaturePublicKey::load_pem_file("master_signature_public_key.pem").unwrap();
+    let sk = UserSignaturePrivateKey::load_pem_file("alice_signature_private_key.pem").unwrap();
 
-    //Verify
-    let mut bytes = Vec::<u8>::new();
-    bytes.extend_from_slice(sig.h_as_ref());
-    bytes.extend_from_slice(sig.s_as_ref());
-    let sig_rev = Signature::from_slice(bytes.as_ref()).unwrap();
-    assert!(Sm9::verify(
-        "master_signature_public_key.pem",
-        user_id,
-        m,
-        &sig_rev
+    let sig = sk.sign(&mpk, m).unwrap();
+    assert!(mpk.verify(user_id, m, &sig));
+
+    // Serialize and parse back.
+    let sig2 = Signature::try_from_slice(&sig.to_bytes()).unwrap();
+    assert_eq!(sig, sig2);
+    assert_eq!(sig.h().len(), 32);
+    assert_eq!(sig.s().len(), 65);
+}
+
+#[test]
+fn test_signing_and_verifying_keys() {
+    let m = b"Chinese IBS standard";
+    let mpk = MasterSignaturePublicKey::load_pem_file("master_signature_public_key.pem").unwrap();
+    let sk = UserSignaturePrivateKey::load_pem_file("alice_signature_private_key.pem").unwrap();
+
+    let signing_key = SigningKey::new(&sk, &mpk);
+    let verifying_key = VerifyingKey::new(b"Alice", &mpk).unwrap();
+
+    let sig = signing_key.sign(m).unwrap();
+    assert!(verifying_key.verify(m, &sig));
+    assert!(<VerifyingKey as Verifier<Signature>>::verify(&verifying_key, m, &sig).is_ok());
+    assert!(<VerifyingKey as Verifier<Signature>>::verify(&verifying_key, b"other", &sig).is_err());
+
+    let sig2 = signing_key.try_sign(m).unwrap();
+    assert!(verifying_key.verify(m, &sig2));
+    assert!(matches!(
+        VerifyingKey::new(b"", &mpk),
+        Err(Error::InvalidUserId)
     ));
 }
-#[test]
-// test data follow "SM9 identity-based cryptographic algorithms"
-// Part 5: Parameter definition
-// Annex A: Example of digital signature algorithm
-fn test_signature_verify2() {
-    let m = b"Chinese IBS standard";
-    let user_id = b"Alice";
-    let master_signature_public_key = fs::read_to_string("master_signature_public_key.pem")
-        .expect("read master_signature_public_key.pem error");
-    let alice_signature_private_key = fs::read_to_string("alice_signature_private_key.pem")
-        .expect("read alice_signature_private_key.pem error");
-    let sig = Sm9::sign2(
-        &master_signature_public_key,
-        &alice_signature_private_key,
-        m,
-    );
-    println!("{:02X?}", sig.h_as_ref());
-    println!("{:02X?}", sig.s_as_ref());
 
-    assert!(Sm9::verify2(&master_signature_public_key, user_id, m, &sig));
+#[test]
+fn reject_malformed_signatures() {
+    assert!(matches!(
+        Signature::try_from_slice(&[0u8; 96]),
+        Err(Error::InvalidSignature)
+    ));
+    assert!(matches!(
+        Signature::try_new(&[0u8; 32], &[0u8; 65]),
+        Err(Error::InvalidSignature)
+    ));
+
+    // A signature with a valid length but S not on the curve is rejected at parse time.
+    let mut bytes = [0u8; 97];
+    bytes[32] = 4;
+    assert!(matches!(
+        Signature::try_from_slice(&bytes),
+        Err(Error::InvalidSignature)
+    ));
+
+    // A tampered h fails verification.
+    let mpk = MasterSignaturePublicKey::load_pem_file("master_signature_public_key.pem").unwrap();
+    let sk = UserSignaturePrivateKey::load_pem_file("alice_signature_private_key.pem").unwrap();
+    let mut bytes = sk.sign(&mpk, b"m").unwrap().to_bytes();
+    bytes[0] ^= 1;
+    let tampered = Signature::try_from_slice(&bytes).unwrap();
+    assert!(!mpk.verify(b"Alice", b"m", &tampered));
 }
